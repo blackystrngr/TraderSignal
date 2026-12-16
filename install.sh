@@ -5,7 +5,7 @@ CERTS=/root/cert/kisal.blackstrngr.qzz.io
 apt-get install -y python3
 id signals &>/dev/null || useradd -r -s /usr/sbin/nologin signals
 mkdir -p /opt/signals
-cp -r app.py telegram.py public /opt/signals/
+cp -r app.py telegram.py prices.py public /opt/signals/
 chown -R signals:signals /opt/signals
 if [ ! -f /etc/signals.env ]; then
   read -rsp "New admin password (8+ characters): " PW; echo

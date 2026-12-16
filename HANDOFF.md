@@ -23,7 +23,7 @@ The owner asked for a working core first, to adjust later. Keep it simple, mainl
 ## Code
 - app.py: standard-library HTTPS server, sessions (memory), login rate limit, trade validation, data.json.
 - telegram.py: one background worker; sendMessage / editMessageText / deleteMessage, HTML mode, prices in <code>.
-- public/index.html: single-file UI, plain JavaScript, refreshes every 15 s.
+- public/index.html: single-file UI, plain JavaScript, refreshes every 5 s.
 
 ## API
 - POST /api/login {password}; POST /api/logout
@@ -40,13 +40,15 @@ Python files pass a compile check. The assistant that built it never ran it; ver
 Known limits: restart logs everyone out; a failed Telegram send is only logged (saving the trade again retries);
 market entry is the price at posting time.
 
-## Next: prices and profit/loss (prices.py)
-- Fetch https://fapi.binance.com/fapi/v1/ticker/price (all symbols in one call).
-- Risk/reward = |TP - entry| / |entry - SL|. PnL % = (price - entry) / entry * 100, negated for SHORT; state leverage if added.
-- Unfilled limit orders need a fill check before showing PnL.
-- Freeze PnL when a trade ends (store the exit price).
-- Add to telegram.message() and re-publish on a throttle (for example every 60 s, open trades only)
-  to stay within Telegram rate limits.
+## Prices and PnL (done, prices.py)
+- All futures prices polled every 5 s (last price, not mark price). Stale after 60 s.
+- PnL % = price move x leverage (floor -100), no fees, funding or liquidation price.
+- Fields added: leverage, filled (limit orders), exit (closed trades).
+- Limit fills are detected from polled prices, so a very brief wick can be missed.
+- Telegram open trades re-edited about every 60 s. No auto close on TP or SL.
+
+## Next
+Risk/reward ratio; optionally TP/SL hit detection.
 
 ## Rules
 Never commit passwords or the bot token. Keep admin checks on the server. Render user text with textContent / html.escape.

@@ -47,9 +47,11 @@ h3{margin:0;font-size:18px}.dim{color:var(--dim);font-size:12px}
       <select name="side"><option>LONG</option><option>SHORT</option></select>
       <select name="type"><option value="MARKET">Market entry</option><option value="LIMIT">Limit entry</option></select>
       <input name="entry" type="number" step="any" min="0" placeholder="Limit price">
+      <input name="leverage" type="number" min="1" max="150" step="1" placeholder="Leverage (1 to 150)" required>
       <input name="tps" placeholder="Take profits: 70000, 72000" required>
       <input name="sl" type="number" step="any" min="0" placeholder="Stop loss" required>
       <select name="status"><option>OPEN</option><option>CLOSED</option><option>CANCELLED</option></select>
+      <input name="exit" type="number" step="any" min="0" placeholder="Exit price if closing (blank: current)">
       <input name="note" maxlength="300" placeholder="Note (optional)">
     </div>
     <button id="saveBtn" class="primary"></button> <button type="button" id="cancel">Cancel</button>
@@ -103,7 +105,7 @@ function price(card, label, v) {
 }
 function openForm(t) {
   editId = t?.id || null; form.reset();
-  if (t) { for (const k of ['symbol','side','type','entry','sl','status','note']) f[k].value = t[k] || ''; f.tps.value = t.tps.join(', '); }
+  if (t) { for (const k of ['symbol','side','type','entry','sl','status','note','leverage','exit']) f[k].value = t[k] || ''; f.tps.value = t.tps.join(', '); }
   f.type.onchange();
   $('formTitle').textContent = t ? 'Edit ' + t.symbol : 'New trade';
   $('saveBtn').textContent = t ? 'Save changes' : 'Post trade';
@@ -129,6 +131,10 @@ function render() {
     const head = el('header', '', c);
     el('h3', t.symbol, head); el('span', t.side + (t.status === 'OPEN' ? '' : ', ' + t.status.toLowerCase()), head, 'badge');
     el('div', t.type === 'LIMIT' ? 'Limit order' : 'Market entry, price at posting', c, 'dim');
+    if (t.pnl !== null) { const v = el('h3', (t.status === 'OPEN' ? 'PnL ' : 'Result ') + (t.pnl >= 0 ? '+' : '') + t.pnl.toFixed(2) + '%', c); v.style.color = t.pnl >= 0 ? 'var(--up)' : 'var(--down)'; }
+    else if (t.status === 'OPEN' && t.type === 'LIMIT' && !t.filled) el('div', 'Waiting for limit fill', c, 'dim');
+    el('div', `Leverage ${t.leverage || 1}x` + (t.status === 'OPEN' && t.price ? `, price now ${t.price}` : ''), c, 'dim');
+    if (t.status === 'CLOSED' && t.exit) el('div', 'Exit price ' + t.exit, c, 'dim');
     ladder(c, t);
     if (t.entry) price(c, 'Entry', t.entry); else el('p', 'Entry at market price', c);
     t.tps.forEach((p, i) => price(c, t.tps.length > 1 ? 'Take profit ' + (i + 1) : 'Take profit', p));
@@ -166,7 +172,7 @@ form.onsubmit = run(async () => {
   finally { $('saveBtn').disabled = false; }
 });
 load().catch(() => {});
-setInterval(() => { if (!$('app').hidden) load().catch(() => {}); }, 15000);
+setInterval(() => { if (!$('app').hidden) load().catch(() => {}); }, 5000);
 </script>
 </body>
 </html>

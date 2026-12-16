@@ -9,6 +9,7 @@ jobs = queue.Queue()
 
 
 def message(t):
+    import prices  # imported here because prices imports this module
     e = html.escape
     dot = "🟢" if t["side"] == "LONG" else "🔴"
     state = {"OPEN": "⚡ Active", "CLOSED": "✅ Closed", "CANCELLED": "✖️ Cancelled"}[t["status"]]
@@ -20,6 +21,15 @@ def message(t):
         label = f"TP{i}" if len(t["tps"]) > 1 else "TP"
         lines.append(f"💰 {label}: <code>{e(p)}</code>")
     lines.append(f"🛑 SL: <code>{e(t['sl'])}</code>")
+    lines.append(f"⚙️ Leverage: {t.get('leverage', 1)}x")
+    value = prices.pnl(t)
+    if value is not None:
+        label = "Result" if t["status"] == "CLOSED" else "Live PnL"
+        lines.append(f"{'📈' if value >= 0 else '📉'} <b>{label}: {value:+.2f}%</b>")
+    elif t["status"] == "OPEN" and t["type"] == "LIMIT" and not t.get("filled"):
+        lines.append("⏳ Waiting for limit fill")
+    if t["status"] == "CLOSED" and t.get("exit"):
+        lines.append(f"🏁 Exit: <code>{e(t['exit'])}</code>")
     if t["note"]:
         lines += ["", "📝 " + e(t["note"])]
     return "\n".join(lines)
@@ -73,6 +83,8 @@ def start(db, lock, save):
                             jobs.put(("delete", t["tg"]))
             except Exception as err:
                 print("Telegram failed:", err)
+            finally:
+                time.sleep(3)  # stay within channel rate limits
 
     threading.Thread(target=work, daemon=True).start()
 

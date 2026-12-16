@@ -5,6 +5,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 from urllib.request import urlopen
 
+import prices
 import telegram
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -99,7 +100,27 @@ def clean_trade(b, old):
         if not old and (ref - number(sl)) * d <= 0:
             raise ValueError(f"SL is on the wrong side of entry for a {side}")
     status = b.get("status") if b.get("status") in ("OPEN", "CLOSED", "CANCELLED") else "OPEN"
-    return {"symbol": symbol, "side": side, "type": kind, "entry": entry, "tps": tps,
+    try:
+        leverage = int(b.get("leverage") or 1)
+    except (TypeError, ValueError):
+        leverage = 0
+    if not 1 <= leverage <= 150:
+        raise ValueError("Leverage must be a whole number from 1 to 150")
+    same = old and all(old.get(k) == v for k, v in
+                       (("symbol", symbol), ("side", side), ("type", kind), ("entry", entry)))
+    filled = kind == "MARKET" or bool(same and old.get("filled"))
+    exit_price = None
+    if status == "CLOSED":
+        exit_price = str(b.get("exit") or "").strip()
+        if exit_price and not number(exit_price):
+            raise ValueError("Enter a valid exit price")
+        if not exit_price and same and old["status"] == "CLOSED":
+            exit_price = old.get("exit")
+        if not exit_price and filled:
+            exit_price = prices.current(symbol)
+            if not exit_price:
+                raise ValueError("No live price right now. Enter the exit price.")
+    return {"leverage": leverage, "filled": filled, "exit": exit_price or None, "symbol": symbol, "side": side, "type": kind, "entry": entry, "tps": tps,
             "sl": sl, "status": status, "note": str(b.get("note", ""))[:300]}
 
 
@@ -142,7 +163,8 @@ class Handler(BaseHTTPRequestHandler):
         elif not self.role():
             self.send(401, {"error": "Login required"})
         elif path == "/api/state":
-            self.send(200, {"admin": self.admin(), "trades": db["trades"],
+            self.send(200, {"admin": self.admin(), "trades": [{**t, "price": prices.current(t["symbol"]), "pnl": prices.pnl(t)}
+                                       for t in list(db["trades"])],
                             "favorites": db["favorites"] if self.admin() else []})
         elif path == "/api/symbols":
             self.send(200, get_symbols())
@@ -234,5 +256,6 @@ class Server(ThreadingHTTPServer):
 
 
 telegram.start(db, lock, save)
+prices.start(db, lock, save)
 print(f"Running on port {PORT}")
 Server(("0.0.0.0", PORT), Handler).serve_forever()
