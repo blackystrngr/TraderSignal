@@ -19,7 +19,8 @@ def message(t):
              f"🎯 Entry ({kind}): {entry}"]
     for i, p in enumerate(t["tps"], 1):
         label = f"TP{i}" if len(t["tps"]) > 1 else "TP"
-        lines.append(f"💰 {label}: <code>{e(p)}</code>")
+        mark = " ✅" if p in t.get("hit", []) else ""
+        lines.append(f"💰 {label}: <code>{e(p)}</code>{mark}")
     lines.append(f"🛑 SL: <code>{e(t['sl'])}</code>")
     lines.append(f"⚙️ Leverage: {t.get('leverage', 1)}x")
     ratios = prices.rr(t)
@@ -69,6 +70,11 @@ def start(db, lock, save):
                 if action == "delete":
                     call("deleteMessage", {"chat_id": CHAT, "message_id": key})
                     continue
+                if action == "alert":
+                    mid, text = key
+                    call("sendMessage", {"chat_id": CHAT, "text": text, "reply_parameters":
+                         {"message_id": mid, "allow_sending_without_reply": True}})
+                    continue
                 with lock:
                     t = next((x for x in db["trades"] if x["id"] == key), None)
                     if not t:
@@ -95,6 +101,11 @@ def start(db, lock, save):
 def publish(trade_id):
     if TOKEN and CHAT:
         jobs.put(("publish", trade_id))
+
+
+def alert(message_id, text):
+    if TOKEN and CHAT:
+        jobs.put(("alert", (message_id, text)))
 
 
 def remove(message_id):

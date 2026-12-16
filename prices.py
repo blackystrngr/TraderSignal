@@ -41,6 +41,42 @@ def rr(t):
     return [round(abs(float(tp) - entry) / risk, 2) for tp in t["tps"]]
 
 
+def stats(t):
+    """Planned R:R to the final TP, and the result in R, both against the first SL."""
+    if t["status"] != "CLOSED" or not t.get("entry") or not t.get("exit"):
+        return None
+    d = 1 if t["side"] == "LONG" else -1
+    entry = float(t["entry"])
+    risk = (entry - float(t.get("sl0") or t["sl"])) * d
+    if risk <= 0:
+        return None
+    return {"planned": max((float(x) - entry) * d for x in t["tps"]) / risk,
+            "r": (float(t["exit"]) - entry) * d / risk}
+
+
+def check_hits(t, price):
+    """Marks TP/SL hits, closes on SL or the last TP. Returns alert texts."""
+    d = 1 if t["side"] == "LONG" else -1
+    alerts, exit_price = [], None
+    if (price - float(t["sl"])) * d <= 0:
+        exit_price = t["sl"]
+        alerts.append(f"🛑 {t['symbol']} stop loss hit at {t['sl']}")
+    else:
+        hit = t.setdefault("hit", [])
+        for i, tp in sorted(enumerate(t["tps"]), key=lambda x: float(x[1]) * d):
+            if tp not in hit and (price - float(tp)) * d >= 0:
+                hit.append(tp)
+                alerts.append(f"🎯 {t['symbol']} TP{i + 1} hit at {tp}")
+        if all(tp in hit for tp in t["tps"]):
+            exit_price = max(t["tps"], key=lambda x: float(x) * d)
+    if exit_price:
+        t.update(status="CLOSED", exit=exit_price, closedAt=int(time.time() * 1000))
+        value = pnl(t)
+        if value is not None:
+            alerts[-1] += f"\nTrade closed. Result: {value:+.2f}%"
+    return alerts
+
+
 def start(db, lock, save):
     def work():
         global latest, updated
@@ -54,16 +90,23 @@ def start(db, lock, save):
                     open_trades = [t for t in db["trades"] if t["status"] == "OPEN"]
                     for t in open_trades:
                         p = current(t["symbol"])
-                        if t["type"] != "LIMIT" or t.get("filled") or not p:
+                        if not p:
                             continue
-                        gap = float(p) - float(t["entry"])
-                        if (gap <= 0) if t["side"] == "LONG" else (gap >= 0):
-                            t["filled"] = True
+                        changed = False
+                        if t["type"] == "LIMIT" and not t.get("filled"):
+                            gap = float(p) - float(t["entry"])
+                            if not ((gap <= 0) if t["side"] == "LONG" else (gap >= 0)):
+                                continue
+                            t["filled"] = changed = True
+                        alerts = check_hits(t, float(p))
+                        if changed or alerts:
                             save()
                             if t.get("tg"):
                                 telegram.publish(t["id"])
+                                for text in alerts:
+                                    telegram.alert(t["tg"], text)
                     # refresh Telegram about once a minute, slower with many trades
-                    posted = [t for t in open_trades if t.get("tg")]
+                    posted = [t for t in open_trades if t.get("tg") and t["status"] == "OPEN"]
                     if time.time() - pushed > max(60, 4 * len(posted)) and telegram.jobs.empty():
                         for t in posted:
                             telegram.publish(t["id"])

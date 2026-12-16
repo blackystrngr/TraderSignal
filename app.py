@@ -120,7 +120,14 @@ def clean_trade(b, old):
             exit_price = prices.current(symbol)
             if not exit_price:
                 raise ValueError("No live price right now. Enter the exit price.")
-    return {"leverage": leverage, "filled": filled, "exit": exit_price or None, "symbol": symbol, "side": side, "type": kind, "entry": entry, "tps": tps,
+    if old and b.get("was") != old["status"]:
+        raise ValueError("This trade changed while you were editing. Open it again.")
+    closed_at = None
+    if status == "CLOSED":
+        closed_at = (old.get("closedAt") if old and old["status"] == "CLOSED" else None) or int(time.time() * 1000)
+    return {"closedAt": closed_at, "sl0": (old.get("sl0") or old["sl"]) if same else sl,
+            "hit": [x for x in old.get("hit", []) if x in tps] if same else [],
+            "leverage": leverage, "filled": filled, "exit": exit_price or None, "symbol": symbol, "side": side, "type": kind, "entry": entry, "tps": tps,
             "sl": sl, "status": status, "note": str(b.get("note", ""))[:300]}
 
 
@@ -163,7 +170,7 @@ class Handler(BaseHTTPRequestHandler):
         elif not self.role():
             self.send(401, {"error": "Login required"})
         elif path == "/api/state":
-            self.send(200, {"admin": self.admin(), "trades": [{**t, "price": prices.current(t["symbol"]), "pnl": prices.pnl(t), "rr": prices.rr(t)}
+            self.send(200, {"admin": self.admin(), "trades": [{**t, "price": prices.current(t["symbol"]), "pnl": prices.pnl(t), "rr": prices.rr(t), "stats": prices.stats(t)}
                                        for t in list(db["trades"])],
                             "favorites": db["favorites"] if self.admin() else []})
         elif path == "/api/symbols":

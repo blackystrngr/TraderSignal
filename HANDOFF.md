@@ -48,7 +48,10 @@ market entry is the price at posting time.
 - Telegram open trades re-edited about every 60 s. No auto close on TP or SL.
 
 ## Next
-Optionally TP/SL hit detection.
+TP/SL hit detection is done (prices.check_hits): alerts reply to the trade's Telegram message; the trade auto-closes
+on SL or the last TP (exit = that level). No partial closes, so TP1 followed by SL records the SL result.
+Performance tab (index.html) uses CLOSED trades with a known PnL; sl0 keeps the first SL for R figures.
+Ideas not built: position size calculator, partial closes, daily backup, per-friend logins.
 
 Risk/reward is done: prices.rr(), one ratio per TP from the current SL; hidden once SL is at break-even or in profit.
 

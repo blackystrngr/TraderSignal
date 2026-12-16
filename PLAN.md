@@ -18,4 +18,5 @@ A private Binance Futures signal board: you post trades, friends view and copy p
 ## Roadmap
 1. Done: core signals, two logins, Active and Ended tabs, new interface.
 2. Done: live profit/loss with leverage (prices.py). Risk/reward included.
+5. Done: TP/SL alerts as Telegram replies, Performance tab.
 3. Done: telegram.py posts to the channel, edits on change, tap-to-copy prices.
