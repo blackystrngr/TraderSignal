@@ -12,6 +12,11 @@ if [ ! -f /etc/signals.env ]; then
   [ ${#PW} -ge 8 ] || { echo "Too short, run again."; exit 1; }
   (umask 077; printf 'ADMIN_PASSWORD="%s"\n' "$PW" > /etc/signals.env)
 fi
+if ! grep -q '^USER_PASSWORD=' /etc/signals.env; then
+  read -rsp "New password for friends (8+ characters, different from admin): " UP; echo
+  [ ${#UP} -ge 8 ] || { echo "Too short, run again."; exit 1; }
+  printf 'USER_PASSWORD="%s"\n' "$UP" >> /etc/signals.env
+fi
 cat > /etc/systemd/system/signals.service <<UNIT
 [Unit]
 Description=Trade signals

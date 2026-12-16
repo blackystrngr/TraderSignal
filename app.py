@@ -8,6 +8,7 @@ from urllib.request import urlopen
 BASE = os.path.dirname(os.path.abspath(__file__))
 PORT = int(os.environ.get("PORT", 4455))
 PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
+USER_PASSWORD = os.environ.get("USER_PASSWORD", "")
 CRED = os.environ.get("CREDENTIALS_DIRECTORY", "/root/cert/kisal.blackstrngr.qzz.io")
 CERT = os.path.join(CRED, "fullchain.pem")
 KEY = os.path.join(CRED, "privkey.pem")
@@ -16,6 +17,9 @@ BINANCE = "https://fapi.binance.com/fapi/v1/"
 
 if len(PASSWORD) < 8:
     raise SystemExit("Set ADMIN_PASSWORD (8+ characters).")
+
+if len(USER_PASSWORD) < 8 or USER_PASSWORD == PASSWORD:
+    raise SystemExit("Set USER_PASSWORD (8+ characters, different from admin).")
 
 db = {"trades": [], "favorites": ["BTCUSDT", "ETHUSDT"]}
 if os.path.exists(DB):
@@ -115,8 +119,12 @@ class Handler(BaseHTTPRequestHandler):
         c = SimpleCookie(self.headers.get("Cookie", ""))
         return c["sid"].value if "sid" in c else ""
 
+    def role(self):
+        role, until = sessions.get(self.sid(), (None, 0))
+        return role if until > time.time() else None
+
     def admin(self):
-        return sessions.get(self.sid(), 0) > time.time()
+        return self.role() == "admin"
 
     def body(self):
         n = int(self.headers.get("Content-Length") or 0)
@@ -129,8 +137,11 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/":
             with open(os.path.join(BASE, "public", "index.html"), "rb") as f:
                 self.send(200, f.read(), "text/html; charset=utf-8")
+        elif not self.role():
+            self.send(401, {"error": "Login required"})
         elif path == "/api/state":
-            self.send(200, {"admin": self.admin(), **db})
+            self.send(200, {"admin": self.admin(), "trades": db["trades"],
+                            "favorites": db["favorites"] if self.admin() else []})
         elif path == "/api/symbols":
             self.send(200, get_symbols())
         else:
@@ -141,11 +152,12 @@ class Handler(BaseHTTPRequestHandler):
             path = urlparse(self.path).path
             if path == "/api/login":
                 return self.login()
-            if not self.admin():
-                return self.send(401, {"error": "Admin login required"})
             if path == "/api/logout":
                 sessions.pop(self.sid(), None)
-            elif path == "/api/favorites":
+                return self.send(200, {})
+            if not self.admin():
+                return self.send(401, {"error": "Admin login required"})
+            if path == "/api/favorites":
                 symbol = check_symbol(self.body().get("symbol"))
                 with lock:
                     fav = db["favorites"]
@@ -188,12 +200,18 @@ class Handler(BaseHTTPRequestHandler):
         if count >= 10:
             return self.send(429, {"error": "Too many attempts. Try again in 15 minutes."})
         digest = lambda s: hashlib.sha256(str(s).encode()).digest()
-        if not hmac.compare_digest(digest(self.body().get("password")), digest(PASSWORD)):
+        digest = lambda v: hashlib.sha256(str(v).encode()).digest()
+        given = digest(self.body().get("password"))
+        if hmac.compare_digest(given, digest(PASSWORD)):
+            role, days = "admin", 7
+        elif hmac.compare_digest(given, digest(USER_PASSWORD)):
+            role, days = "user", 3
+        else:
             fails[ip] = (count + 1, until)
             return self.send(401, {"error": "Wrong password"})
         sid = secrets.token_hex(32)
-        sessions[sid] = time.time() + 7 * 86400
-        self.send(200, {}, cookie=f"sid={sid}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=604800")
+        sessions[sid] = (role, time.time() + days * 86400)  # fixed expiry, not extended by use
+        self.send(200, {}, cookie=f"sid={sid}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age={days * 86400}")
 
 
 context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)

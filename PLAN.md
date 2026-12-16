@@ -1,0 +1,20 @@
+# Signal desk
+A private Binance Futures signal board: you post trades, friends view and copy prices.
+
+## Roles
+- Admin: post, edit, end, delete, manage favorites. Session lasts 7 days.
+- Friends: view only, with a shared password. Session lasts 3 days.
+
+## Files
+    app.py             server, login, trade rules, storage
+    public/index.html  interface
+    install.sh         VPS setup and updates
+    README.md          running and maintenance
+    PLAN.md            this plan
+    data.json          created on the server in /opt/signals
+
+## Roadmap
+1. Done: core signals, two logins, Active and Ended tabs, new interface.
+2. prices.py: live prices, risk/reward, profit/loss per coin.
+3. telegram.py: post to the channel and edit that message on every change.
+4. Telegram message styling with tap-to-copy prices.
