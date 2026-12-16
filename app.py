@@ -80,17 +80,19 @@ def clean_trade(b, old):
     if not tps or not all(map(number, tps)) or not number(sl):
         raise ValueError("Enter valid TP and SL prices")
     entry = str(b.get("entry", "")).strip()
-    if kind == "MARKET":
-        # keep the original market price when editing the same coin
-        if old and old["type"] == "MARKET" and old["symbol"] == symbol:
-            entry = old["entry"]
-        else:
-            try:
-                entry = binance("ticker/price?symbol=" + symbol)["price"]
-            except Exception:
-                entry = None
-    elif not number(entry):
+    # a price left over from another coin doesn't count
+    if old and old["symbol"] != symbol and entry == old["entry"]:
+        entry = ""
+    if entry:
+        if not number(entry):
+            raise ValueError("Enter a valid entry price")
+    elif kind == "LIMIT":
         raise ValueError("Enter a valid limit price")
+    else:  # market with no price typed: use the live price
+        try:
+            entry = binance("ticker/price?symbol=" + symbol)["price"]
+        except Exception:
+            entry = None
     ref = number(entry)
     if ref:
         d = 1 if side == "LONG" else -1

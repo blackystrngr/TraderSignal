@@ -133,12 +133,15 @@ function render() {
     const c = el('article', '', list, 'panel ' + t.side.toLowerCase());
     const head = el('header', '', c);
     el('h3', t.symbol, head); el('span', t.side + (t.status === 'OPEN' ? '' : ', ' + t.status.toLowerCase()), head, 'badge');
-    el('div', t.type === 'LIMIT' ? 'Limit order' : 'Market entry, price at posting', c, 'dim');
+    el('div', t.type === 'LIMIT' ? 'Limit order' : 'Market entry', c, 'dim');
     if (t.pnl !== null) { const v = el('h3', (t.status === 'OPEN' ? 'PnL ' : 'Result ') + (t.pnl >= 0 ? '+' : '') + t.pnl.toFixed(2) + '%', c); v.style.color = t.pnl >= 0 ? 'var(--up)' : 'var(--down)'; }
     else if (t.status === 'OPEN' && t.type === 'LIMIT' && !t.filled) el('div', 'Waiting for limit fill', c, 'dim');
     el('div', `Leverage ${t.leverage || 1}x` + (t.status === 'OPEN' && t.price ? `, price now ${t.price}` : ''), c, 'dim');
     if (t.status === 'CLOSED' && t.exit) el('div', 'Exit price ' + t.exit, c, 'dim');
-    if (t.rr) el('div', 'Risk to reward: ' + t.rr.map(r => '1:' + r).join(', '), c);
+    if (t.rr) t.rr.forEach((r, i) => {
+      const gap = v => parseFloat(Math.abs(v - t.entry).toFixed(8));
+      el('div', `Risk to reward${t.rr.length > 1 ? ' TP' + (i + 1) : ''} 1:${r} (TP range ${gap(t.tps[i])} ÷ SL range ${gap(t.sl)})`, c);
+    });
     ladder(c, t);
     if (t.entry) price(c, 'Entry', t.entry); else el('p', 'Entry at market price', c);
     t.tps.forEach((p, i) => price(c, (t.tps.length > 1 ? 'Take profit ' + (i + 1) : 'Take profit') + (t.hit?.includes(p) ? ' ✅ hit' : ''), p));
@@ -185,7 +188,7 @@ async function load() {
   if (s.admin && !$('symbols').children.length)
     (await api('/api/symbols')).forEach(x => el('option', '', $('symbols')).value = x);
 }
-f.type.onchange = () => { const l = f.type.value === 'LIMIT'; f.entry.hidden = !l; f.entry.required = l; };
+f.type.onchange = () => { const l = f.type.value === 'LIMIT'; f.entry.required = l; f.entry.placeholder = l ? 'Limit entry price' : 'Entry price (blank: current price)'; };
 document.querySelectorAll('.tab').forEach(b => b.onclick = () => { tab = b.dataset.tab; render(); });
 $('search').oninput = render;
 $('newBtn').onclick = () => openForm();
