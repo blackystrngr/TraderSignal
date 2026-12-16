@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trade signals</title>
+<style>
+:root{color-scheme:light dark}
+body{font-family:system-ui,sans-serif;max-width:640px;margin:auto;padding:16px}
+input,select,button{font:inherit;padding:8px;margin:4px 0}
+form input,form select{width:100%;box-sizing:border-box}
+.card{border:1px solid #8886;border-radius:8px;padding:12px;margin:12px 0}
+.price{cursor:copy;margin-right:6px}
+.long{color:#159957}.short{color:#d64545}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<h1>Trade signals</h1>
+<button id="authBtn">Admin login</button>
+<form id="login" hidden><input type="password" id="pw" placeholder="Admin password" autocomplete="current-password" required><button>Log in</button></form>
+
+<form id="form" class="card" hidden>
+  <h2 id="formTitle">New trade</h2>
+  <div id="favs"></div>
+  <input name="symbol" list="symbols" placeholder="Coin, e.g. BTCUSDT" required>
+  <datalist id="symbols"></datalist>
+  <button type="button" id="favBtn">☆ Add or remove favorite</button>
+  <select name="side"><option>LONG</option><option>SHORT</option></select>
+  <select name="type"><option value="MARKET">Market entry</option><option value="LIMIT">Limit entry</option></select>
+  <input name="entry" type="number" step="any" min="0" placeholder="Limit price" hidden>
+  <input name="tps" placeholder="Take profit (several: 70000, 72000)" required>
+  <input name="sl" type="number" step="any" min="0" placeholder="Stop loss" required>
+  <select name="status"><option>OPEN</option><option>CLOSED</option><option>CANCELLED</option></select>
+  <input name="note" maxlength="300" placeholder="Note (optional)">
+  <button id="saveBtn">Post trade</button> <button type="button" id="cancel">Clear</button>
+</form>
+
+<p id="msg" role="status"></p>
+<div id="list"></div>
+
+<script>
+const $ = id => document.getElementById(id), form = $('form'), f = form.elements;
+let admin = false, editId = null, last = '';
+
+async function api(url, method = 'GET', data) {
+  const r = await fetch(url, { method, body: data && JSON.stringify(data) });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error);
+  return j;
+}
+const run = fn => async e => { e?.preventDefault(); try { await fn(e); } catch (err) { alert(err.message); } };
+function el(tag, text, parent, cls) {
+  const n = document.createElement(tag);
+  n.textContent = text; if (cls) n.className = cls;
+  parent.append(n); return n;
+}
+async function copy(v) {
+  try { await navigator.clipboard.writeText(v); }
+  catch { const t = el('textarea', v, document.body); t.select(); document.execCommand('copy'); t.remove(); }
+  $('msg').textContent = 'Copied ' + v;
+}
+function priceRow(card, label, values) {
+  const p = el('p', label + ': ', card);
+  values.forEach(v => el('button', v + ' ⧉', p, 'price').onclick = () => copy(v));
+}
+function reset() {
+  editId = null; form.reset(); f.entry.hidden = true; f.entry.required = false;
+  $('formTitle').textContent = 'New trade'; $('saveBtn').textContent = 'Post trade';
+}
+async function load() {
+  const s = await api('/api/state');
+  const snapshot = JSON.stringify(s);
+  if (snapshot === last) return;
+  last = snapshot; admin = s.admin;
+  form.hidden = !admin;
+  $('authBtn').textContent = admin ? 'Log out' : 'Admin login';
+  $('favs').replaceChildren();
+  s.favorites.forEach(sym => { const b = el('button', '★ ' + sym, $('favs')); b.type = 'button'; b.onclick = () => f.symbol.value = sym; });
+  $('list').replaceChildren();
+  if (!s.trades.length) el('p', 'No signals posted yet.', $('list'));
+  s.trades.forEach(t => {
+    const c = el('div', '', $('list'), 'card');
+    el('h3', `${t.symbol} ${t.side} (${t.status})`, c, t.side.toLowerCase());
+    if (t.type === 'MARKET') el('small', 'Market entry, price at posting:', c);
+    else el('small', 'Limit order', c);
+    if (t.entry) priceRow(c, 'Entry', [t.entry]); else el('p', 'Entry: market', c);
+    priceRow(c, 'TP', t.tps); priceRow(c, 'SL', [t.sl]);
+    if (t.note) el('p', t.note, c);
+    el('small', new Date(t.createdAt).toLocaleString() + (t.updatedAt ? ' (edited)' : ''), c);
+    if (!admin) return;
+    const row = el('div', '', c);
+    el('button', 'Edit', row).onclick = () => {
+      editId = t.id;
+      for (const k of ['symbol', 'side', 'type', 'entry', 'sl', 'status', 'note']) f[k].value = t[k] || '';
+      f.tps.value = t.tps.join(', ');
+      f.type.onchange();
+      $('formTitle').textContent = 'Edit ' + t.symbol; $('saveBtn').textContent = 'Save changes';
+      form.scrollIntoView();
+    };
+    el('button', 'Delete', row).onclick = run(async () => {
+      if (confirm('Delete this trade?')) { await api('/api/trades?id=' + t.id, 'DELETE'); await load(); }
+    });
+  });
+}
+async function loadSymbols() {
+  (await api('/api/symbols')).forEach(s => el('option', '', $('symbols')).value = s);
+}
+f.type.onchange = () => { const l = f.type.value === 'LIMIT'; f.entry.hidden = !l; f.entry.required = l; };
+$('cancel').onclick = reset;
+$('authBtn').onclick = run(async () => {
+  if (!admin) return $('login').hidden = !$('login').hidden;
+  await api('/api/logout', 'POST'); reset(); await load();
+});
+$('login').onsubmit = run(async () => {
+  await api('/api/login', 'POST', { password: $('pw').value });
+  $('pw').value = ''; $('login').hidden = true; await load();
+});
+$('favBtn').onclick = run(async () => { await api('/api/favorites', 'POST', { symbol: f.symbol.value.toUpperCase() }); await load(); });
+form.onsubmit = run(async () => {
+  $('saveBtn').disabled = true;
+  try {
+    await api('/api/trades', 'POST', { ...Object.fromEntries(new FormData(form)), id: editId });
+    reset(); await load();
+  } finally { $('saveBtn').disabled = false; }
+});
+load(); loadSymbols();
+setInterval(load, 15000);
+</script>
+</body>
+</html>
