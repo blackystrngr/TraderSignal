@@ -1,0 +1,87 @@
+"""Posts trades to a Telegram channel and edits the same message on changes."""
+import html, json, os, queue, threading, time
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+CHAT = os.environ.get("TELEGRAM_CHAT_ID", "")
+jobs = queue.Queue()
+
+
+def message(t):
+    e = html.escape
+    dot = "🟢" if t["side"] == "LONG" else "🔴"
+    state = {"OPEN": "⚡ Active", "CLOSED": "✅ Closed", "CANCELLED": "✖️ Cancelled"}[t["status"]]
+    kind = "Limit" if t["type"] == "LIMIT" else "Market"
+    entry = f"<code>{e(t['entry'])}</code>" if t["entry"] else "market price"
+    lines = [f"{dot} <b>{e(t['symbol'])}  {t['side']}</b>", state, "",
+             f"🎯 Entry ({kind}): {entry}"]
+    for i, p in enumerate(t["tps"], 1):
+        label = f"TP{i}" if len(t["tps"]) > 1 else "TP"
+        lines.append(f"💰 {label}: <code>{e(p)}</code>")
+    lines.append(f"🛑 SL: <code>{e(t['sl'])}</code>")
+    if t["note"]:
+        lines += ["", "📝 " + e(t["note"])]
+    return "\n".join(lines)
+
+
+def call(method, data):
+    req = Request(f"https://api.telegram.org/bot{TOKEN}/{method}",
+                  json.dumps(data).encode(), {"Content-Type": "application/json"})
+    for _ in range(3):
+        try:
+            with urlopen(req, timeout=15) as r:
+                return json.load(r)["result"]
+        except HTTPError as err:
+            info = json.load(err)
+            if err.code == 429:  # rate limited: wait and retry
+                time.sleep(info.get("parameters", {}).get("retry_after", 5))
+            elif "not modified" in info.get("description", ""):
+                return None
+            else:
+                raise RuntimeError(info.get("description"))
+    raise RuntimeError("rate limited")
+
+
+def start(db, lock, save):
+    """Start one background worker, so messages stay in order and the site never waits."""
+    if not TOKEN or not CHAT:
+        print("Telegram is off (token or chat ID not set).")
+        return
+
+    def work():
+        while True:
+            action, key = jobs.get()
+            try:
+                if action == "delete":
+                    call("deleteMessage", {"chat_id": CHAT, "message_id": key})
+                    continue
+                with lock:
+                    t = next((x for x in db["trades"] if x["id"] == key), None)
+                    if not t:
+                        continue
+                    text, mid = message(t), t.get("tg")
+                data = {"chat_id": CHAT, "text": text, "parse_mode": "HTML"}
+                if mid:
+                    call("editMessageText", {**data, "message_id": mid})
+                else:
+                    sent = call("sendMessage", data)
+                    with lock:
+                        t["tg"] = sent["message_id"]
+                        save()
+                        if t not in db["trades"]:  # deleted while sending
+                            jobs.put(("delete", t["tg"]))
+            except Exception as err:
+                print("Telegram failed:", err)
+
+    threading.Thread(target=work, daemon=True).start()
+
+
+def publish(trade_id):
+    if TOKEN and CHAT:
+        jobs.put(("publish", trade_id))
+
+
+def remove(message_id):
+    if TOKEN and CHAT and message_id:
+        jobs.put(("delete", message_id))

@@ -5,7 +5,7 @@ CERTS=/root/cert/kisal.blackstrngr.qzz.io
 apt-get install -y python3
 id signals &>/dev/null || useradd -r -s /usr/sbin/nologin signals
 mkdir -p /opt/signals
-cp -r app.py public /opt/signals/
+cp -r app.py telegram.py public /opt/signals/
 chown -R signals:signals /opt/signals
 if [ ! -f /etc/signals.env ]; then
   read -rsp "New admin password (8+ characters): " PW; echo
@@ -16,6 +16,13 @@ if ! grep -q '^USER_PASSWORD=' /etc/signals.env; then
   read -rsp "New password for friends (8+ characters, different from admin): " UP; echo
   [ ${#UP} -ge 8 ] || { echo "Too short, run again."; exit 1; }
   printf 'USER_PASSWORD="%s"\n' "$UP" >> /etc/signals.env
+fi
+if ! grep -q '^TELEGRAM_BOT_TOKEN=' /etc/signals.env; then
+  read -rsp "Telegram bot token (Enter to skip): " TOKEN; echo
+  if [ -n "$TOKEN" ]; then
+    read -rp "Channel ID (@name or -100...): " CHAT
+    printf 'TELEGRAM_BOT_TOKEN="%s"\nTELEGRAM_CHAT_ID="%s"\n' "$TOKEN" "$CHAT" >> /etc/signals.env
+  fi
 fi
 cat > /etc/systemd/system/signals.service <<UNIT
 [Unit]

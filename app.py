@@ -5,6 +5,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 from urllib.request import urlopen
 
+import telegram
+
 BASE = os.path.dirname(os.path.abspath(__file__))
 PORT = int(os.environ.get("PORT", 4455))
 PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
@@ -174,8 +176,10 @@ class Handler(BaseHTTPRequestHandler):
                     if old:
                         old.update(trade, updatedAt=now)
                     else:
-                        db["trades"].insert(0, {"id": str(uuid.uuid4()), "createdAt": now, **trade})
-                    save()  # future: send or edit the Telegram message here
+                        old = {"id": str(uuid.uuid4()), "createdAt": now, **trade}
+                        db["trades"].insert(0, old)
+                    save()
+                    telegram.publish(old["id"])
             else:
                 return self.send(404, {"error": "Not found"})
             self.send(200, {})
@@ -188,7 +192,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(401, {"error": "Admin login required"})
         tid = parse_qs(url.query).get("id", [""])[0]
         with lock:
-            db["trades"] = [t for t in db["trades"] if t["id"] != tid]
+            for t in db["trades"]:
+                if t["id"] == tid:
+                    telegram.remove(t.get("tg"))
+            db["trades"][:] = [t for t in db["trades"] if t["id"] != tid]
             save()
         self.send(200, {})
 
@@ -226,5 +233,6 @@ class Server(ThreadingHTTPServer):
         return context.wrap_socket(sock, server_side=True, do_handshake_on_connect=False), addr
 
 
+telegram.start(db, lock, save)
 print(f"Running on port {PORT}")
 Server(("0.0.0.0", PORT), Handler).serve_forever()

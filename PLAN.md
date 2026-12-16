@@ -8,6 +8,8 @@ A private Binance Futures signal board: you post trades, friends view and copy p
 ## Files
     app.py             server, login, trade rules, storage
     public/index.html  interface
+    telegram.py        channel posting
+    HANDOFF.md         context for the next developer or AI
     install.sh         VPS setup and updates
     README.md          running and maintenance
     PLAN.md            this plan
@@ -16,5 +18,4 @@ A private Binance Futures signal board: you post trades, friends view and copy p
 ## Roadmap
 1. Done: core signals, two logins, Active and Ended tabs, new interface.
 2. prices.py: live prices, risk/reward, profit/loss per coin.
-3. telegram.py: post to the channel and edit that message on every change.
-4. Telegram message styling with tap-to-copy prices.
+3. Done: telegram.py posts to the channel, edits on change, tap-to-copy prices.
