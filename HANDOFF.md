@@ -48,7 +48,9 @@ market entry is the price at posting time.
 - Telegram open trades re-edited about every 60 s. No auto close on TP or SL.
 
 ## Next
-Risk/reward ratio; optionally TP/SL hit detection.
+Optionally TP/SL hit detection.
+
+Risk/reward is done: prices.rr(), one ratio per TP from the current SL; hidden once SL is at break-even or in profit.
 
 ## Rules
 Never commit passwords or the bot token. Keep admin checks on the server. Render user text with textContent / html.escape.

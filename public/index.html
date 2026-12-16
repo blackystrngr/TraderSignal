@@ -135,6 +135,7 @@ function render() {
     else if (t.status === 'OPEN' && t.type === 'LIMIT' && !t.filled) el('div', 'Waiting for limit fill', c, 'dim');
     el('div', `Leverage ${t.leverage || 1}x` + (t.status === 'OPEN' && t.price ? `, price now ${t.price}` : ''), c, 'dim');
     if (t.status === 'CLOSED' && t.exit) el('div', 'Exit price ' + t.exit, c, 'dim');
+    if (t.rr) el('div', 'Risk to reward: ' + t.rr.map(r => '1:' + r).join(', '), c);
     ladder(c, t);
     if (t.entry) price(c, 'Entry', t.entry); else el('p', 'Entry at market price', c);
     t.tps.forEach((p, i) => price(c, t.tps.length > 1 ? 'Take profit ' + (i + 1) : 'Take profit', p));

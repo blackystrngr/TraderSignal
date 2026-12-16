@@ -22,6 +22,9 @@ def message(t):
         lines.append(f"💰 {label}: <code>{e(p)}</code>")
     lines.append(f"🛑 SL: <code>{e(t['sl'])}</code>")
     lines.append(f"⚙️ Leverage: {t.get('leverage', 1)}x")
+    ratios = prices.rr(t)
+    if ratios:
+        lines.append("⚖️ R:R: " + ", ".join(f"1:{r:g}" for r in ratios))
     value = prices.pnl(t)
     if value is not None:
         label = "Result" if t["status"] == "CLOSED" else "Live PnL"

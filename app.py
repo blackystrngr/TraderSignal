@@ -163,7 +163,7 @@ class Handler(BaseHTTPRequestHandler):
         elif not self.role():
             self.send(401, {"error": "Login required"})
         elif path == "/api/state":
-            self.send(200, {"admin": self.admin(), "trades": [{**t, "price": prices.current(t["symbol"]), "pnl": prices.pnl(t)}
+            self.send(200, {"admin": self.admin(), "trades": [{**t, "price": prices.current(t["symbol"]), "pnl": prices.pnl(t), "rr": prices.rr(t)}
                                        for t in list(db["trades"])],
                             "favorites": db["favorites"] if self.admin() else []})
         elif path == "/api/symbols":

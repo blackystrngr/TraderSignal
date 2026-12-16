@@ -30,6 +30,17 @@ def pnl(t):
     return round(max(move * t.get("leverage", 1), -100), 2)
 
 
+def rr(t):
+    """Reward per 1 unit of risk for each TP. None if no entry or SL is not on the losing side."""
+    if not t.get("entry"):
+        return None
+    entry = float(t["entry"])
+    risk = (entry - float(t["sl"])) * (1 if t["side"] == "LONG" else -1)
+    if risk <= 0:
+        return None
+    return [round(abs(float(tp) - entry) / risk, 2) for tp in t["tps"]]
+
+
 def start(db, lock, save):
     def work():
         global latest, updated
