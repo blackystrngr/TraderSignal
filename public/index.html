@@ -140,7 +140,7 @@ function render() {
     if (t.status === 'CLOSED' && t.exit) el('div', 'Exit price ' + t.exit, c, 'dim');
     if (t.rr) t.rr.forEach((r, i) => {
       const gap = v => parseFloat(Math.abs(v - t.entry).toFixed(8));
-      el('div', `Risk to reward${t.rr.length > 1 ? ' TP' + (i + 1) : ''} 1:${r} (TP range ${gap(t.tps[i])} ÷ SL range ${gap(t.sl)})`, c);
+      el('div', `Risk to reward${t.rr.length > 1 ? ' TP' + (i + 1) : ''} 1:${r}`, c);
     });
     ladder(c, t);
     if (t.entry) price(c, 'Entry', t.entry); else el('p', 'Entry at market price', c);
