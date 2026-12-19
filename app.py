@@ -5,6 +5,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 from urllib.request import urlopen
 
+import activity
 import prices
 import telegram
 
@@ -61,6 +62,7 @@ def verify_pw(pw, kind):
 def revoke(role, keep=None):
     for sid in [k for k, v in sessions.items() if v[0] == role and k != keep]:
         del sessions[sid]
+        activity.end(sid, "ended by admin")
 
 
 def tg_guard(fn):
@@ -217,13 +219,16 @@ class Handler(BaseHTTPRequestHandler):
         elif not self.role():
             self.send(401, {"error": "Login required"})
         elif path == "/api/state":
+            activity.touch(self.sid(), self.client_address[0])
             self.send(200, {"admin": self.admin(), "trades": [{**t, "price": prices.current(t["symbol"]), "pnl": prices.pnl(t), "rr": prices.rr(t), "stats": prices.stats(t)}
                                        for t in list(db["trades"])],
                             "favorites": db["favorites"] if self.admin() else []})
         elif path == "/api/symbols":
             self.send(200, get_symbols())
-        elif path in ("/api/settings", "/api/backup") and not self.admin():
+        elif path in ("/api/settings", "/api/backup", "/api/activity") and not self.admin():
             self.send(401, {"error": "Admin login required"})
+        elif path == "/api/activity":
+            self.send(200, activity.snapshot(self.sid()))
         elif path == "/api/settings":
             self.send(200, {"telegram": {"chat": telegram.CHAT, "token_hint": telegram.TOKEN[-4:]}, "trades": len(db["trades"])})
         elif path == "/api/backup":
@@ -299,6 +304,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.login()
             if path == "/api/logout":
                 sessions.pop(self.sid(), None)
+                activity.end(self.sid(), "logged out")
                 return self.send(200, {})
             if not self.admin():
                 return self.send(401, {"error": "Admin login required"})
@@ -323,6 +329,11 @@ class Handler(BaseHTTPRequestHandler):
                         db["trades"].insert(0, old)
                     save()
                     telegram.publish(old["id"])
+            elif path == "/api/activity/end":
+                target = str(self.body().get("id", ""))
+                for sid in [k for k in sessions if activity.rid(k) == target and k != self.sid()]:
+                    del sessions[sid]
+                    activity.end(sid, "ended by admin")
             elif path.startswith("/api/settings/"):
                 return self.settings(path)
             else:
@@ -353,16 +364,21 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(429, {"error": "Too many attempts. Try again in 15 minutes."})
         digest = lambda s: hashlib.sha256(str(s).encode()).digest()
         digest = lambda v: hashlib.sha256(str(v).encode()).digest()
-        given = self.body().get("password")
+        form = self.body()
+        given = form.get("password")
         if verify_pw(given, "admin"):
             role, days = "admin", 7
         elif verify_pw(given, "user"):
             role, days = "user", 3
         else:
             fails[ip] = (count + 1, until)
+            activity.fail(ip, self.headers.get("User-Agent", ""))
             return self.send(401, {"error": "Wrong password"})
         sid = secrets.token_hex(32)
         sessions[sid] = (role, time.time() + days * 86400)  # fixed expiry, not extended by use
+        fp = str(form.get("fp", ""))
+        activity.login(sid, role, ip, self.headers.get("User-Agent", ""),
+                       fp if re.fullmatch(r"[a-f0-9]{16}", fp) else "", sessions[sid][1])
         self.send(200, {}, cookie=f"sid={sid}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age={days * 86400}")
 
 
@@ -378,6 +394,7 @@ class Server(ThreadingHTTPServer):
         return context.wrap_socket(sock, server_side=True, do_handshake_on_connect=False), addr
 
 
+activity.start()
 telegram.start(db, lock, save)
 prices.start(db, lock, save)
 print(f"Running on port {PORT}")

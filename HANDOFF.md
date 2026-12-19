@@ -61,6 +61,14 @@ settings.json (mode 600, next to data.json) holds the Telegram token and channel
 It overrides /etc/signals.env. The token is never sent back to the browser, only its last 4 characters.
 Reset writes backup-YYYYMMDD-HHMMSS.json first, keeps favorites, and can delete the Telegram messages.
 
+## Activity (admin only, activity.py)
+Each login makes a session record (role, IP, parsed browser/OS/device, client fingerprint, login time, last check, check count).
+Each GET /api/state poll updates last check; "online" means a check within 3 minutes. Failed logins are logged too.
+Stored in activity.json (mode 600, latest 500 sessions and 200 failures). Admin can end a session (not block it).
+The fingerprint is a hash of browser properties made in index.html at login. It is a hint, easy to spoof.
+The login page tells users that visits are logged. IP is the direct TCP peer; behind a reverse proxy, read X-Forwarded-For instead.
+Not built: IP geolocation, blocking an IP or device.
+
 ## Rules
 Never expose settings.json or backup files.
 Never commit passwords or the bot token. Keep admin checks on the server. Render user text with textContent / html.escape.

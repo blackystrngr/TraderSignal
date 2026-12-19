@@ -28,6 +28,7 @@ h3{margin:0;font-size:18px}.dim{color:var(--dim);font-size:12px}
 #toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--gold);color:#111;padding:10px 18px;border-radius:8px}
 [hidden]{display:none!important}
 h4{margin:18px 0 6px}
+.wrap{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:13px}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
 </style>
 </head>
 <body>
@@ -35,10 +36,11 @@ h4{margin:18px 0 6px}
 <form id="login" class="panel" hidden>
   <h1>Signal desk</h1>
   <input type="password" id="pw" placeholder="Password" autocomplete="current-password" required>
+  <p class="dim">Visits are logged: your IP address, browser and device, and when you check the site.</p>
   <button class="primary">Log in</button>
 </form>
 <div id="app" hidden>
-  <header><h1>Signal desk</h1><div class="row"><button id="newBtn" class="primary">New trade</button><button id="setBtn">Settings</button><button id="out">Log out</button></div></header>
+  <header><h1>Signal desk</h1><div class="row"><button id="newBtn" class="primary">New trade</button><button id="actBtn">Activity</button><button id="setBtn">Settings</button><button id="out">Log out</button></div></header>
   <form id="form" class="panel" hidden>
     <h3 id="formTitle"></h3>
     <div id="favs" class="row"></div>
@@ -58,6 +60,7 @@ h4{margin:18px 0 6px}
     <button id="saveBtn" class="primary"></button> <button type="button" id="cancel">Cancel</button>
     <datalist id="symbols"></datalist>
   </form>
+  <section id="activity" class="panel" hidden><h3>Activity</h3><div id="actBody"></div></section>
   <section id="settings" class="panel" hidden>
     <h3>Settings</h3>
     <h4>Telegram</h4>
@@ -145,8 +148,8 @@ function render() {
     if (k === 'stats') return;
     b.textContent = `${k === 'active' ? 'Active' : 'Ended'} (${groups[k].length})`;
   });
-  $('newBtn').hidden = $('setBtn').hidden = !state.admin;
-  if (!state.admin) $('settings').hidden = true;
+  $('newBtn').hidden = $('setBtn').hidden = $('actBtn').hidden = !state.admin;
+  if (!state.admin) $('settings').hidden = $('activity').hidden = true;
   if (!state.admin) form.hidden = true;
   $('favs').replaceChildren();
   state.favorites.forEach(s => { const b = el('button', '★ ' + s, $('favs')); b.type = 'button'; b.onclick = () => f.symbol.value = s; });
@@ -206,6 +209,40 @@ function performance_(list, q) {
   });
   Object.keys(months).sort((a, b) => b - a).forEach(k => card(months[k].name, months[k].trades));
 }
+async function fingerprint() {
+  try {  // a rough device hash: it helps spot shared logins, but it is not proof of identity
+    const n = navigator, s = screen;
+    const raw = [n.userAgent, n.language, n.platform, n.hardwareConcurrency, n.deviceMemory, n.maxTouchPoints, s.width, s.height, s.colorDepth, devicePixelRatio, Intl.DateTimeFormat().resolvedOptions().timeZone].join('|');
+    const sum = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw));
+    return [...new Uint8Array(sum)].slice(0, 8).map(b => b.toString(16).padStart(2, '0')).join('');
+  } catch { return ''; }
+}
+const ago = t => { const s = Math.max(0, (Date.now() - t) / 1000); return s < 90 ? Math.round(s) + ' s ago' : s < 5400 ? Math.round(s / 60) + ' min ago' : s < 129600 ? Math.round(s / 3600) + ' h ago' : Math.round(s / 86400) + ' d ago'; };
+function table(parent, head, rows) {
+  const t = el('table', '', el('div', '', parent, 'wrap')), hr = el('tr', '', el('thead', '', t)), body = el('tbody', '', t);
+  head.forEach(x => el('th', x, hr));
+  rows.forEach(r => { const tr = el('tr', '', body); r.forEach(c => { const td = el('td', '', tr); c instanceof Node ? td.append(c) : td.textContent = c; }); });
+}
+async function loadActivity() {
+  const a = await api('/api/activity'), box = $('actBody'), sum = el('div', '', document.createElement('div'), 'row');
+  box.replaceChildren(sum.parentNode); sum.parentNode.firstChild.className = 'row';
+  [[a.online_users, 'Friends online now'], [a.online_admin, 'Admin online'], [a.devices_online, 'Devices online'], [a.logins_24h, 'Friend logins, 24 h'], [a.devices_7d, 'Different devices, 7 days']].forEach(([v, l]) => {
+    const c = el('div', '', sum, 'panel'); c.style.margin = '0'; el('h3', String(v), c); el('div', l, c, 'dim');
+  });
+  el('h4', 'Sessions (latest 100)', box);
+  table(box, ['Who', 'Status', 'IP', 'Browser, system, device', 'Fingerprint', 'Logged in', 'Last check', 'Checks', ''], a.sessions.map(r => {
+    const end = document.createElement('button');
+    end.textContent = 'End';
+    end.onclick = run(async () => { if (confirm('End this session? They can log in again with the password.')) { await api('/api/activity/end', 'POST', {id: r.id}); await loadActivity(); } });
+    const dot = {online: '🟢 online', idle: '🟡 idle', ended: '⚪ ended: ' + r.ended, expired: '⚪ expired'}[r.state];
+    return [r.role + (r.you ? ' (you)' : ''), dot, r.ip + (r.ipChanges ? ` (changed ${r.ipChanges}x)` : ''), `${r.browser}, ${r.os}, ${r.device}`, r.fp || '-',
+            new Date(r.loginAt).toLocaleString(), ago(r.lastSeen), String(r.checks), ['online', 'idle'].includes(r.state) && !r.you ? end : ''];
+  }));
+  el('h4', 'Failed logins (latest 50)', box);
+  if (!a.fails.length) el('p', 'None.', box, 'dim');
+  else table(box, ['When', 'IP', 'Browser, system, device'], a.fails.map(f => [new Date(f.at).toLocaleString(), f.ip, `${f.browser}, ${f.os}, ${f.device}`]));
+}
+$('actBtn').onclick = run(async () => { $('activity').hidden = !$('activity').hidden; if (!$('activity').hidden) await loadActivity(); });
 async function loadSettings() {
   const s = await api('/api/settings');
   $('tgInfo').textContent = s.telegram.chat ? `Posting to ${s.telegram.chat}. Saved token ends in ${s.telegram.token_hint}.` : 'Telegram is not set up.';
@@ -243,7 +280,7 @@ $('search').oninput = render;
 $('newBtn').onclick = () => openForm();
 $('cancel').onclick = () => form.hidden = true;
 $('out').onclick = run(async () => { await api('/api/logout', 'POST'); form.hidden = true; showLogin(); });
-$('login').onsubmit = run(async () => { await api('/api/login', 'POST', {password: $('pw').value}); $('pw').value = ''; await load(); });
+$('login').onsubmit = run(async () => { await api('/api/login', 'POST', {password: $('pw').value, fp: await fingerprint()}); $('pw').value = ''; await load(); });
 $('favBtn').onclick = run(async () => { await api('/api/favorites', 'POST', {symbol: f.symbol.value}); await load(); });
 form.onsubmit = run(async () => {
   $('saveBtn').disabled = true;
@@ -251,7 +288,8 @@ form.onsubmit = run(async () => {
   finally { $('saveBtn').disabled = false; }
 });
 load().catch(() => {});
-setInterval(() => { if (!$('app').hidden) load().catch(() => {}); }, 5000);
+setInterval(() => { if (!$('app').hidden) load().catch(() => {});
+  if (!$('activity').hidden) loadActivity().catch(() => {}); }, 5000);
 </script>
 </body>
 </html>
