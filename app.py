@@ -29,6 +29,49 @@ if os.path.exists(DB):
     with open(DB) as f:
         db = json.load(f)
 lock = threading.Lock()
+
+SETTINGS = os.path.join(BASE, "settings.json")
+settings = json.load(open(SETTINGS)) if os.path.exists(SETTINGS) else {}
+if "telegram" in settings:  # saved settings win over /etc/signals.env
+    telegram.configure(settings["telegram"]["token"], settings["telegram"]["chat"])
+
+
+def save_settings():
+    fd = os.open(SETTINGS + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(settings, f)
+    os.replace(SETTINGS + ".tmp", SETTINGS)
+
+
+def hash_pw(pw):
+    salt = secrets.token_bytes(16)
+    return salt.hex() + ":" + hashlib.scrypt(pw.encode(), salt=salt, n=2**14, r=8, p=1).hex()
+
+
+def verify_pw(pw, kind):
+    pw = str(pw)
+    stored = settings.get(kind + "_pw")
+    if stored:
+        salt, digest = stored.split(":")
+        return hmac.compare_digest(hashlib.scrypt(pw.encode(), salt=bytes.fromhex(salt), n=2**14, r=8, p=1).hex(), digest)
+    env = PASSWORD if kind == "admin" else USER_PASSWORD
+    return hmac.compare_digest(hashlib.sha256(pw.encode()).digest(), hashlib.sha256(env.encode()).digest())
+
+
+def revoke(role, keep=None):
+    for sid in [k for k, v in sessions.items() if v[0] == role and k != keep]:
+        del sessions[sid]
+
+
+def tg_guard(fn):
+    try:
+        return fn()
+    except RuntimeError as e:
+        raise ValueError(f"Telegram says: {e}")
+    except ValueError:
+        raise
+    except Exception:
+        raise ValueError("Could not reach Telegram")
 sessions, fails = {}, {}
 cache = {"at": 0, "symbols": []}
 
@@ -136,7 +179,7 @@ def clean_trade(b, old):
 class Handler(BaseHTTPRequestHandler):
     timeout = 20
 
-    def send(self, code, data, ctype="application/json", cookie=None):
+    def send(self, code, data, ctype="application/json", cookie=None, extra=None):
         out = data if isinstance(data, bytes) else json.dumps(data).encode()
         self.send_response(code)
         self.send_header("Content-Type", ctype)
@@ -144,6 +187,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Frame-Options", "DENY")
         if cookie:
             self.send_header("Set-Cookie", cookie)
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
         self.end_headers()
         self.wfile.write(out)
 
@@ -177,8 +222,75 @@ class Handler(BaseHTTPRequestHandler):
                             "favorites": db["favorites"] if self.admin() else []})
         elif path == "/api/symbols":
             self.send(200, get_symbols())
+        elif path in ("/api/settings", "/api/backup") and not self.admin():
+            self.send(401, {"error": "Admin login required"})
+        elif path == "/api/settings":
+            self.send(200, {"telegram": {"chat": telegram.CHAT, "token_hint": telegram.TOKEN[-4:]}, "trades": len(db["trades"])})
+        elif path == "/api/backup":
+            with lock:
+                data = json.dumps(db, indent=2).encode()
+            self.send(200, data, extra={"Content-Disposition": 'attachment; filename="signal-desk-backup.json"'})
         else:
             self.send(404, {"error": "Not found"})
+
+    def settings(self, path):
+        b = self.body()
+        if path == "/api/settings/telegram":
+            if b.get("off"):
+                settings["telegram"] = {"token": "", "chat": ""}
+                telegram.configure("", "")
+                save_settings()
+                return self.send(200, {})
+            chat = str(b.get("chat", "")).strip()
+            token = str(b.get("token", "")).strip() or telegram.TOKEN
+            if not re.fullmatch(r"@[A-Za-z0-9_]{4,}|-?\d{5,20}", chat):
+                raise ValueError("Channel ID looks like @yourchannel or -1001234567890")
+            if not re.fullmatch(r"\d{5,}:[A-Za-z0-9_-]{20,}", token):
+                raise ValueError("That doesn't look like a bot token")
+            title = tg_guard(lambda: telegram.check(token, chat))
+            settings["telegram"] = {"token": token, "chat": chat}
+            telegram.configure(token, chat)
+            save_settings()
+            return self.send(200, {"title": title})
+        if path == "/api/settings/telegram-test":
+            if not (telegram.TOKEN and telegram.CHAT):
+                raise ValueError("Set up Telegram first")
+            tg_guard(lambda: telegram.call("sendMessage", {"chat_id": telegram.CHAT, "text": "✅ Signal desk is connected."}))
+            return self.send(200, {})
+        if path == "/api/settings/password":
+            who = "admin" if b.get("who") == "admin" else "user"
+            new = str(b.get("new", ""))
+            if not verify_pw(b.get("current"), "admin"):
+                raise ValueError("Your admin password is wrong")
+            if len(new) < 8:
+                raise ValueError("Use at least 8 characters")
+            if verify_pw(new, "user" if who == "admin" else "admin"):
+                raise ValueError("Admin and friends need different passwords")
+            settings[who + "_pw"] = hash_pw(new)
+            save_settings()
+            revoke(who, keep=self.sid())
+            return self.send(200, {})
+        if path == "/api/settings/logout-users":
+            revoke("user")
+            return self.send(200, {})
+        if path == "/api/settings/reset":
+            if not verify_pw(b.get("password"), "admin"):
+                raise ValueError("Your admin password is wrong")
+            if b.get("confirm") != "RESET":
+                raise ValueError("Type RESET to confirm")
+            with lock:
+                name = time.strftime("backup-%Y%m%d-%H%M%S.json")
+                with open(os.path.join(BASE, name), "w") as f:
+                    json.dump(db, f, indent=2)
+                ids = [t.get("tg") for t in db["trades"]]
+                count = len(ids)
+                db["trades"].clear()
+                save()
+            if b.get("telegram"):
+                for mid in ids:
+                    telegram.remove(mid)
+            return self.send(200, {"deleted": count, "backup": name})
+        self.send(404, {"error": "Not found"})
 
     def do_POST(self):
         try:
@@ -211,6 +323,8 @@ class Handler(BaseHTTPRequestHandler):
                         db["trades"].insert(0, old)
                     save()
                     telegram.publish(old["id"])
+            elif path.startswith("/api/settings/"):
+                return self.settings(path)
             else:
                 return self.send(404, {"error": "Not found"})
             self.send(200, {})
@@ -239,10 +353,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(429, {"error": "Too many attempts. Try again in 15 minutes."})
         digest = lambda s: hashlib.sha256(str(s).encode()).digest()
         digest = lambda v: hashlib.sha256(str(v).encode()).digest()
-        given = digest(self.body().get("password"))
-        if hmac.compare_digest(given, digest(PASSWORD)):
+        given = self.body().get("password")
+        if verify_pw(given, "admin"):
             role, days = "admin", 7
-        elif hmac.compare_digest(given, digest(USER_PASSWORD)):
+        elif verify_pw(given, "user"):
             role, days = "user", 3
         else:
             fails[ip] = (count + 1, until)

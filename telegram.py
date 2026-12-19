@@ -39,8 +39,8 @@ def message(t):
     return "\n".join(lines)
 
 
-def call(method, data):
-    req = Request(f"https://api.telegram.org/bot{TOKEN}/{method}",
+def call(method, data, token=None):
+    req = Request(f"https://api.telegram.org/bot{token or TOKEN}/{method}",
                   json.dumps(data).encode(), {"Content-Type": "application/json"})
     for _ in range(3):
         try:
@@ -59,10 +59,6 @@ def call(method, data):
 
 def start(db, lock, save):
     """Start one background worker, so messages stay in order and the site never waits."""
-    if not TOKEN or not CHAT:
-        print("Telegram is off (token or chat ID not set).")
-        return
-
     def work():
         while True:
             action, key = jobs.get()
@@ -111,3 +107,15 @@ def alert(message_id, text):
 def remove(message_id):
     if TOKEN and CHAT and message_id:
         jobs.put(("delete", message_id))
+
+
+def configure(token, chat):
+    global TOKEN, CHAT
+    TOKEN, CHAT = token, chat
+
+
+def check(token, chat):
+    """Raises if the token or channel is wrong. Returns the channel title."""
+    call("getMe", {}, token)
+    info = call("getChat", {"chat_id": chat}, token)
+    return info.get("title") or str(chat)

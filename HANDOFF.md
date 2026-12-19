@@ -55,5 +55,12 @@ Ideas not built: position size calculator, partial closes, daily backup, per-fri
 
 Risk/reward is done: prices.rr(), one ratio per TP from the current SL; hidden once SL is at break-even or in profit.
 
+## Settings (admin only)
+Settings panel in index.html; endpoints /api/settings, /api/settings/{telegram,telegram-test,password,logout-users,reset}, /api/backup.
+settings.json (mode 600, next to data.json) holds the Telegram token and channel and the scrypt hashes of changed passwords.
+It overrides /etc/signals.env. The token is never sent back to the browser, only its last 4 characters.
+Reset writes backup-YYYYMMDD-HHMMSS.json first, keeps favorites, and can delete the Telegram messages.
+
 ## Rules
+Never expose settings.json or backup files.
 Never commit passwords or the bot token. Keep admin checks on the server. Render user text with textContent / html.escape.
