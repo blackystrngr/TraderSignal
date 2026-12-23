@@ -7,4 +7,7 @@ Change password: edit /etc/signals.env, then restart.
 Set TELEGRAM_ADMIN_ID (your own numeric ID) in /etc/signals.env and restart. Send /id to the bot to get it.
 Friends send /id to the bot and give you the number. Then: `/add ID name`, `/remove ID`, `/users`.
 The list is in /opt/signals/bot_users.json. Views: /active, /ended, /stats, or type a coin name.
+## Sending and testing
+The trade form has checkboxes for the Telegram channel and bot users. A sent message keeps updating; delete the trade to remove it.
+"Add test trades" makes a BTC long and an ETH short with close TP/SL. Only the admin sees them; their messages go only to the owner's bot chat.
 Trades are stored in /opt/signals/data.json (back it up). Avoid " and \ in the password.

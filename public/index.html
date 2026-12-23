@@ -39,7 +39,7 @@ h4{margin:18px 0 6px}
   <button class="primary">Log in</button>
 </form>
 <div id="app" hidden>
-  <header><h1>Signal desk</h1><div class="row"><button id="newBtn" class="primary">New trade</button><button id="actBtn">Activity</button><button id="setBtn">Settings</button><button id="out">Log out</button></div></header>
+  <header><h1>Signal desk</h1><div class="row"><button id="newBtn" class="primary">New trade</button><button id="testBtn">Add test trades</button><button id="clearTestBtn">Delete test trades</button><button id="actBtn">Activity</button><button id="setBtn">Settings</button><button id="out">Log out</button></div></header>
   <form id="form" class="panel" hidden>
     <h3 id="formTitle"></h3>
     <div id="favs" class="row"></div>
@@ -56,6 +56,12 @@ h4{margin:18px 0 6px}
       <input name="exit" type="number" step="any" min="0" placeholder="Exit price if closing (blank: current)">
       <input name="note" maxlength="300" placeholder="Note (optional)">
     </div>
+    <p class="row">
+      <label><input type="checkbox" name="channel" checked> Send to Telegram channel</label>
+      <label><input type="checkbox" name="push" checked> Send to bot users</label>
+      <label><input type="checkbox" name="test"> Test trade (only you see it)</label>
+    </p>
+    <p class="dim">A test trade's Telegram message goes only to your own bot chat.</p>
     <button id="saveBtn" class="primary"></button> <button type="button" id="cancel">Cancel</button>
     <datalist id="symbols"></datalist>
   </form>
@@ -134,6 +140,10 @@ function price(card, label, v) {
 function openForm(t) {
   editId = t?.id || null; was = t?.status || null; form.reset();
   if (t) { for (const k of ['symbol','side','type','entry','sl','status','note','leverage','exit']) f[k].value = t[k] || ''; f.tps.value = t.tps.join(', '); }
+  f.channel.checked = t ? !!(t.tg || (t.channel ?? true)) : true;
+  f.push.checked = t ? !!(t.pushed || (t.push ?? true)) : true;
+  f.test.checked = !!t?.test;
+  f.channel.disabled = !!t?.tg; f.push.disabled = !!t?.pushed; f.test.disabled = !!t;
   f.type.onchange();
   $('formTitle').textContent = t ? 'Edit ' + t.symbol : 'New trade';
   $('saveBtn').textContent = t ? 'Save changes' : 'Post trade';
@@ -147,6 +157,7 @@ function render() {
     if (k === 'stats') return;
     b.textContent = `${k === 'active' ? 'Active' : 'Ended'} (${groups[k].length})`;
   });
+  $('testBtn').hidden = $('clearTestBtn').hidden = !state.admin;
   $('newBtn').hidden = $('setBtn').hidden = $('actBtn').hidden = !state.admin;
   if (!state.admin) $('settings').hidden = $('activity').hidden = true;
   if (!state.admin) form.hidden = true;
@@ -161,7 +172,7 @@ function render() {
   shown.forEach(t => {
     const c = el('article', '', list, 'panel ' + t.side.toLowerCase());
     const head = el('header', '', c);
-    el('h3', t.symbol, head); el('span', t.side + (t.status === 'OPEN' ? '' : ', ' + t.status.toLowerCase()), head, 'badge');
+    el('h3', (t.test ? '🧪 ' : '') + t.symbol, head); el('span', t.side + (t.status === 'OPEN' ? '' : ', ' + t.status.toLowerCase()), head, 'badge');
     el('div', t.type === 'LIMIT' ? 'Limit order' : 'Market entry', c, 'dim');
     if (t.pnl !== null) { const v = el('h3', (t.status === 'OPEN' ? 'PnL ' : 'Result ') + (t.pnl >= 0 ? '+' : '') + t.pnl.toFixed(2) + '%', c); v.style.color = t.pnl >= 0 ? 'var(--up)' : 'var(--down)'; }
     else if (t.status === 'OPEN' && t.type === 'LIMIT' && !t.filled) el('div', 'Waiting for limit fill', c, 'dim');
@@ -186,7 +197,7 @@ function render() {
   });
 }
 function performance_(list, q) {
-  const done = state.trades.filter(t => t.status === 'CLOSED' && t.pnl !== null && t.symbol.includes(q));
+  const done = state.trades.filter(t => t.status === 'CLOSED' && !t.test && t.pnl !== null && t.symbol.includes(q));
   if (!done.length) return el('p', 'No closed results yet.', list, 'dim');
   const avg = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
   const sign = v => (v >= 0 ? '+' : '') + v.toFixed(2);
@@ -277,6 +288,12 @@ f.type.onchange = () => { const l = f.type.value === 'LIMIT'; f.entry.required =
 document.querySelectorAll('.tab').forEach(b => b.onclick = () => { tab = b.dataset.tab; render(); });
 $('search').oninput = render;
 $('newBtn').onclick = () => openForm();
+$('testBtn').onclick = run(async () => { await api('/api/test-trades', 'POST'); await load(); toast('Test trades added'); });
+$('clearTestBtn').onclick = run(async () => {
+  if (!confirm('Delete all test trades?')) return;
+  for (const t of state.trades.filter(t => t.test)) await api('/api/trades?id=' + t.id, 'DELETE');
+  await load();
+});
 $('cancel').onclick = () => form.hidden = true;
 $('out').onclick = run(async () => { await api('/api/logout', 'POST'); form.hidden = true; showLogin(); });
 $('login').onsubmit = run(async () => { await api('/api/login', 'POST', {password: $('pw').value, fp: await fingerprint()}); $('pw').value = ''; await load(); });

@@ -173,10 +173,39 @@ def clean_trade(b, old):
     closed_at = None
     if status == "CLOSED":
         closed_at = (old.get("closedAt") if old and old["status"] == "CLOSED" else None) or int(time.time() * 1000)
-    return {"closedAt": closed_at, "sl0": (old.get("sl0") or old["sl"]) if same else sl,
+    test = bool(old.get("test")) if old else bool(b.get("test"))  # fixed once created
+    return {"test": test, "channel": bool(b.get("channel") or (old and old.get("tg"))),
+            "push": bool(b.get("push") or (old and old.get("dm"))), "closedAt": closed_at, "sl0": (old.get("sl0") or old["sl"]) if same else sl,
             "hit": [x for x in old.get("hit", []) if x in tps] if same else [],
             "leverage": leverage, "filled": filled, "exit": exit_price or None, "symbol": symbol, "side": side, "type": kind, "entry": entry, "tps": tps,
             "sl": sl, "status": status, "note": str(b.get("note", ""))[:300]}
+
+
+def visible(admin):
+    """Test trades are for the admin only. Bot users' chat IDs never leave the server."""
+    return [{**{k: v for k, v in t.items() if k != "dm"}, "pushed": bool(t.get("dm"))}
+            for t in list(db["trades"]) if admin or not t.get("test")]
+
+
+def add_test_trades():
+    """One LONG and one SHORT with close TP/SL, so hits and alerts can be seen quickly."""
+    now = int(time.time() * 1000)
+    new = []
+    for symbol, side in (("BTCUSDT", "LONG"), ("ETHUSDT", "SHORT")):
+        price = prices.current(symbol)
+        if not price:
+            raise ValueError("No live price right now. Try again in a moment.")
+        d = 1 if side == "LONG" else -1
+        at = lambda pct: f"{float(price) * (1 + d * pct / 100):.2f}"
+        new.append({"id": str(uuid.uuid4()), "createdAt": now, "symbol": symbol, "side": side, "type": "MARKET",
+                    "entry": price, "tps": [at(0.2), at(0.4)], "sl": at(-0.2), "sl0": at(-0.2), "hit": [],
+                    "leverage": 10, "filled": True, "exit": None, "closedAt": None, "status": "OPEN",
+                    "note": "Test position", "test": True, "channel": False, "push": True})
+    with lock:
+        db["trades"][:0] = new
+        save()
+    for t in new:
+        telegram.publish(t["id"])
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -222,7 +251,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/state":
             activity.touch(self.sid(), self.client_address[0])
             self.send(200, {"admin": self.admin(), "trades": [{**t, "price": prices.current(t["symbol"]), "pnl": prices.pnl(t), "rr": prices.rr(t), "stats": prices.stats(t)}
-                                       for t in list(db["trades"])],
+                                       for t in visible(self.admin())],
                             "favorites": db["favorites"] if self.admin() else []})
         elif path == "/api/symbols":
             self.send(200, get_symbols())
@@ -288,13 +317,13 @@ class Handler(BaseHTTPRequestHandler):
                 name = time.strftime("backup-%Y%m%d-%H%M%S.json")
                 with open(os.path.join(BASE, name), "w") as f:
                     json.dump(db, f, indent=2)
-                ids = [t.get("tg") for t in db["trades"]]
-                count = len(ids)
+                old_trades = list(db["trades"])
+                count = len(old_trades)
                 db["trades"].clear()
                 save()
             if b.get("telegram"):
-                for mid in ids:
-                    telegram.remove(mid)
+                for t in old_trades:
+                    telegram.remove(t)
             return self.send(200, {"deleted": count, "backup": name})
         self.send(404, {"error": "Not found"})
 
@@ -330,6 +359,8 @@ class Handler(BaseHTTPRequestHandler):
                         db["trades"].insert(0, old)
                     save()
                     telegram.publish(old["id"])
+            elif path == "/api/test-trades":
+                add_test_trades()
             elif path == "/api/activity/end":
                 target = str(self.body().get("id", ""))
                 for sid in [k for k in sessions if activity.rid(k) == target and k != self.sid()]:
@@ -351,7 +382,7 @@ class Handler(BaseHTTPRequestHandler):
         with lock:
             for t in db["trades"]:
                 if t["id"] == tid:
-                    telegram.remove(t.get("tg"))
+                    telegram.remove(t)
             db["trades"][:] = [t for t in db["trades"] if t["id"] != tid]
             save()
         self.send(200, {})

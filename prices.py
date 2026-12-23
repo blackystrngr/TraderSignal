@@ -101,15 +101,14 @@ def start(db, lock, save):
                         alerts = check_hits(t, float(p))
                         if changed or alerts:
                             save()
-                            if t.get("tg"):
-                                telegram.publish(t["id"])
-                                for text in alerts:
-                                    telegram.alert(t["tg"], text)
+                            telegram.publish(t["id"], new=False)
+                            for text in alerts:
+                                telegram.alert(t, text)
                     # refresh Telegram about once a minute, slower with many trades
-                    posted = [t for t in open_trades if t.get("tg") and t["status"] == "OPEN"]
+                    posted = [t for t in open_trades if (t.get("tg") or t.get("dm")) and t["status"] == "OPEN"]
                     if time.time() - pushed > max(60, 4 * len(posted)) and telegram.jobs.empty():
                         for t in posted:
-                            telegram.publish(t["id"])
+                            telegram.publish(t["id"], new=False)
                         pushed = time.time()
             except Exception as err:
                 print("Price update failed:", err)

@@ -34,13 +34,13 @@ def button(text, data):
     return {"text": text, "callback_data": data}
 
 
-def trades(q=""):
-    with lock:
-        return [dict(t) for t in db["trades"] if q in t["symbol"]]
+def trades(q="", owner=False):
+    with lock:  # only the owner sees test trades
+        return [dict(t) for t in db["trades"] if q in t["symbol"] and (owner or not t.get("test"))]
 
 
-def tabs(q=""):
-    found = trades(q)
+def tabs(q="", owner=False):
+    found = trades(q, owner)
     active = sum(t["status"] == "OPEN" for t in found)
     return [[button(f"⚡ Active ({active})", f"v:active:0:{q}"),
              button(f"🏁 Ended ({len(found) - active})", f"v:ended:0:{q}")],
@@ -90,13 +90,13 @@ def performance(q):
     return "\n\n".join(parts)
 
 
-def view(tab, page, q):
+def view(tab, page, q, owner=False):
     heading = f"🔎 {q}\n\n" if q else ""
     nav = []
     if tab == "stats":
         body, page = performance(q), 0
     else:
-        shown = [t for t in trades(q) if (t["status"] == "OPEN") == (tab == "active")]
+        shown = [t for t in trades(q, owner) if (t["status"] == "OPEN") == (tab == "active")]
         pages = max(1, -(-len(shown) // PAGE))
         page = max(0, min(page, pages - 1))
         body = "\n\n➖➖➖\n\n".join(card(t) for t in shown[page * PAGE:(page + 1) * PAGE]) \
@@ -107,7 +107,7 @@ def view(tab, page, q):
                 nav.append(button("⬅️ Newer", f"v:{tab}:{page - 1}:{q}"))
             if page < pages - 1:
                 nav.append(button("Older ➡️", f"v:{tab}:{page + 1}:{q}"))
-    rows = ([nav] if nav else []) + [[button("🔄 Refresh", f"v:{tab}:{page}:{q}")]] + tabs(q)
+    rows = ([nav] if nav else []) + [[button("🔄 Refresh", f"v:{tab}:{page}:{q}")]] + tabs(q, owner)
     if q:
         rows.append([button("✖️ Clear search", "v:active:0:")])
     return heading + body, rows
@@ -178,20 +178,20 @@ def handle(update):
                 send(chat, *user_list(), edit=msg["message_id"])
         elif data.startswith("v:"):
             _, tab, page, q = data.split(":", 3)
-            send(chat, *view(tab, int(page), q), edit=msg["message_id"])
+            send(chat, *view(tab, int(page), q, owner), edit=msg["message_id"])
         return
     if owner and admin_command(chat, cmd, words[1:]):
         return
     if cmd in ("/active", "/ended", "/stats"):
-        send(chat, *view(cmd[1:], 0, ""))
+        send(chat, *view(cmd[1:], 0, "", owner))
     elif re.fullmatch(r"[A-Za-z0-9_]{2,20}", text):  # a coin name searches, like the site
-        send(chat, *view("active", 0, text.upper()))
+        send(chat, *view("active", 0, text.upper(), owner))
     else:
         help_text = "📈 <b>Signal desk</b>\nPick a tab, or type a coin name (like BTC) to search."
         if owner:
             help_text += ("\n\n<b>Owner</b>\n<code>/add ID name</code> give access\n"
                           "<code>/remove ID</code> take access away\n/users list who has access")
-        send(chat, help_text, tabs())
+        send(chat, help_text, tabs("", owner))
 
 
 def start(database, database_lock):

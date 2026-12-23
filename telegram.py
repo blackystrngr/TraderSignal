@@ -34,6 +34,8 @@ def message(t):
         lines.append("⏳ Waiting for limit fill")
     if t["status"] == "CLOSED" and t.get("exit"):
         lines.append(f"🏁 Exit: <code>{e(t['exit'])}</code>")
+    if t.get("test"):
+        lines.insert(0, "🧪 <b>TEST TRADE</b>")
     if t["note"]:
         lines += ["", "📝 " + e(t["note"])]
     return "\n".join(lines)
@@ -57,56 +59,96 @@ def call(method, data, token=None, timeout=15):
     raise RuntimeError("rate limited")
 
 
+def targets(t, new):
+    """Chats that get this trade, as (chat, message id). new=False only lists messages already sent."""
+    import bot  # imported here because bot imports this module
+    dm, out = t.get("dm", {}), []
+    if t.get("test"):  # test trades only ever go to the owner's own chat
+        wanted = [bot.ADMIN] if bot.ADMIN and (t.get("channel") or t.get("push")) else []
+    else:
+        if CHAT and (t.get("tg") or (new and t.get("channel", True))):
+            out.append((CHAT, t.get("tg")))
+        wanted = list(bot.users)  # removed users get no more updates
+    for uid in wanted:
+        if uid in dm or (new and (t.get("push") or t.get("test"))):
+            out.append((uid, dm.get(uid)))
+    return out
+
+
+def sent(t):
+    """All (chat, message id) pairs that exist for this trade."""
+    return ([(CHAT, t["tg"])] if t.get("tg") else []) + list(t.get("dm", {}).items())
+
+
 def start(db, lock, save):
     """Start one background worker, so messages stay in order and the site never waits."""
+    def pause(chat):
+        time.sleep(3 if chat == CHAT else 0.1)  # channels have a tighter rate limit
+
+    def deliver(t, chat, text, mid):
+        data = {"chat_id": chat, "text": text, "parse_mode": "HTML"}
+        if mid:
+            call("editMessageText", {**data, "message_id": mid})
+            return
+        new_id = call("sendMessage", data)["message_id"]
+        with lock:
+            if chat == CHAT:
+                t["tg"] = new_id
+            else:
+                t["dm"] = {**t.get("dm", {}), chat: new_id}
+            save()
+            if t not in db["trades"]:  # deleted while sending
+                jobs.put(("delete", (chat, new_id)))
+
     def work():
         while True:
-            action, key = jobs.get()
+            action, arg = jobs.get()
             try:
                 if action == "delete":
-                    call("deleteMessage", {"chat_id": CHAT, "message_id": key})
+                    chat, mid = arg
+                    call("deleteMessage", {"chat_id": chat, "message_id": mid})
+                    pause(chat)
                     continue
                 if action == "alert":
-                    mid, text = key
-                    call("sendMessage", {"chat_id": CHAT, "text": text, "reply_parameters":
+                    chat, mid, text = arg
+                    call("sendMessage", {"chat_id": chat, "text": text, "reply_parameters":
                          {"message_id": mid, "allow_sending_without_reply": True}})
+                    pause(chat)
                     continue
+                key, new = arg
                 with lock:
                     t = next((x for x in db["trades"] if x["id"] == key), None)
                     if not t:
                         continue
-                    text, mid = message(t), t.get("tg")
-                data = {"chat_id": CHAT, "text": text, "parse_mode": "HTML"}
-                if mid:
-                    call("editMessageText", {**data, "message_id": mid})
-                else:
-                    sent = call("sendMessage", data)
-                    with lock:
-                        t["tg"] = sent["message_id"]
-                        save()
-                        if t not in db["trades"]:  # deleted while sending
-                            jobs.put(("delete", t["tg"]))
+                    text, chats = message(t), targets(t, new)
+                for chat, mid in chats:
+                    try:  # one blocked user must not stop the others
+                        deliver(t, chat, text, mid)
+                    except Exception as err:
+                        print("Telegram failed:", err)
+                    pause(chat)
             except Exception as err:
                 print("Telegram failed:", err)
-            finally:
-                time.sleep(3)  # stay within channel rate limits
+                time.sleep(3)
 
     threading.Thread(target=work, daemon=True).start()
 
 
-def publish(trade_id):
-    if TOKEN and CHAT:
-        jobs.put(("publish", trade_id))
+def publish(trade_id, new=True):
+    if TOKEN:
+        jobs.put(("publish", (trade_id, new)))
 
 
-def alert(message_id, text):
-    if TOKEN and CHAT:
-        jobs.put(("alert", (message_id, text)))
+def alert(t, text):
+    if TOKEN:
+        for chat, mid in targets(t, False):
+            jobs.put(("alert", (chat, mid, text)))
 
 
-def remove(message_id):
-    if TOKEN and CHAT and message_id:
-        jobs.put(("delete", message_id))
+def remove(t):
+    if TOKEN:
+        for pair in sent(t):
+            jobs.put(("delete", pair))
 
 
 def configure(token, chat):
