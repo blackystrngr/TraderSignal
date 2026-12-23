@@ -57,11 +57,10 @@ h4{margin:18px 0 6px}
       <input name="note" maxlength="300" placeholder="Note (optional)">
     </div>
     <p class="row">
-      <label><input type="checkbox" name="channel" checked> Send to Telegram channel</label>
-      <label><input type="checkbox" name="push" checked> Send to bot users</label>
+      <label><input type="checkbox" name="send" checked> Send to Telegram (channel and users)</label>
       <label><input type="checkbox" name="test"> Test trade (only you see it)</label>
     </p>
-    <p class="dim">A test trade's Telegram message goes only to your own bot chat.</p>
+    <p class="dim">Test trades are never sent to users or the channel. With the box ticked, only your own bot chat gets them.</p>
     <button id="saveBtn" class="primary"></button> <button type="button" id="cancel">Cancel</button>
     <datalist id="symbols"></datalist>
   </form>
@@ -140,10 +139,9 @@ function price(card, label, v) {
 function openForm(t) {
   editId = t?.id || null; was = t?.status || null; form.reset();
   if (t) { for (const k of ['symbol','side','type','entry','sl','status','note','leverage','exit']) f[k].value = t[k] || ''; f.tps.value = t.tps.join(', '); }
-  f.channel.checked = t ? !!(t.tg || (t.channel ?? true)) : true;
-  f.push.checked = t ? !!(t.pushed || (t.push ?? true)) : true;
+  f.send.checked = t?.send ?? true;
   f.test.checked = !!t?.test;
-  f.channel.disabled = !!t?.tg; f.push.disabled = !!t?.pushed; f.test.disabled = !!t;
+  f.test.disabled = !!t;
   f.type.onchange();
   $('formTitle').textContent = t ? 'Edit ' + t.symbol : 'New trade';
   $('saveBtn').textContent = t ? 'Save changes' : 'Post trade';

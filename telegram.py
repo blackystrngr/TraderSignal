@@ -64,13 +64,13 @@ def targets(t, new):
     import bot  # imported here because bot imports this module
     dm, out = t.get("dm", {}), []
     if t.get("test"):  # test trades only ever go to the owner's own chat
-        wanted = [bot.ADMIN] if bot.ADMIN and (t.get("channel") or t.get("push")) else []
+        wanted = [bot.ADMIN] if bot.ADMIN else []
     else:
-        if CHAT and (t.get("tg") or (new and t.get("channel", True))):
+        if CHAT and (t.get("tg") or (new and t.get("send", True))):
             out.append((CHAT, t.get("tg")))
         wanted = list(bot.users)  # removed users get no more updates
     for uid in wanted:
-        if uid in dm or (new and (t.get("push") or t.get("test"))):
+        if uid in dm or (new and t.get("send", True)):
             out.append((uid, dm.get(uid)))
     return out
 

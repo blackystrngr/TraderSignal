@@ -174,8 +174,7 @@ def clean_trade(b, old):
     if status == "CLOSED":
         closed_at = (old.get("closedAt") if old and old["status"] == "CLOSED" else None) or int(time.time() * 1000)
     test = bool(old.get("test")) if old else bool(b.get("test"))  # fixed once created
-    return {"test": test, "channel": bool(b.get("channel") or (old and old.get("tg"))),
-            "push": bool(b.get("push") or (old and old.get("dm"))), "closedAt": closed_at, "sl0": (old.get("sl0") or old["sl"]) if same else sl,
+    return {"test": test, "send": bool(b.get("send")), "closedAt": closed_at, "sl0": (old.get("sl0") or old["sl"]) if same else sl,
             "hit": [x for x in old.get("hit", []) if x in tps] if same else [],
             "leverage": leverage, "filled": filled, "exit": exit_price or None, "symbol": symbol, "side": side, "type": kind, "entry": entry, "tps": tps,
             "sl": sl, "status": status, "note": str(b.get("note", ""))[:300]}
@@ -200,7 +199,7 @@ def add_test_trades():
         new.append({"id": str(uuid.uuid4()), "createdAt": now, "symbol": symbol, "side": side, "type": "MARKET",
                     "entry": price, "tps": [at(0.2), at(0.4)], "sl": at(-0.2), "sl0": at(-0.2), "hit": [],
                     "leverage": 10, "filled": True, "exit": None, "closedAt": None, "status": "OPEN",
-                    "note": "Test position", "test": True, "channel": False, "push": True})
+                    "note": "Test position", "test": True, "send": True})
     with lock:
         db["trades"][:0] = new
         save()
