@@ -9,5 +9,5 @@ Friends send /id to the bot and give you the number. Then: `/add ID name`, `/rem
 The list is in /opt/signals/bot_users.json. Views: /active, /ended, /stats, or type a coin name.
 ## Sending and testing
 One checkbox in the trade form sends to the Telegram channel and bot users. A sent message keeps updating; delete the trade to remove it.
-"Add test trades" makes a BTC long and an ETH short with close TP/SL. Only the admin sees them; their messages go only to the owner's bot chat.
+A trade marked "Test trade" when created shows only to the admin on the website. It is never sent to Telegram or shown in the bot.
 Trades are stored in /opt/signals/data.json (back it up). Avoid " and \ in the password.

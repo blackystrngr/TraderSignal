@@ -39,7 +39,7 @@ h4{margin:18px 0 6px}
   <button class="primary">Log in</button>
 </form>
 <div id="app" hidden>
-  <header><h1>Signal desk</h1><div class="row"><button id="newBtn" class="primary">New trade</button><button id="testBtn">Add test trades</button><button id="clearTestBtn">Delete test trades</button><button id="actBtn">Activity</button><button id="setBtn">Settings</button><button id="out">Log out</button></div></header>
+  <header><h1>Signal desk</h1><div class="row"><button id="newBtn" class="primary">New trade</button><button id="actBtn">Activity</button><button id="setBtn">Settings</button><button id="out">Log out</button></div></header>
   <form id="form" class="panel" hidden>
     <h3 id="formTitle"></h3>
     <div id="favs" class="row"></div>
@@ -58,9 +58,9 @@ h4{margin:18px 0 6px}
     </div>
     <p class="row">
       <label><input type="checkbox" name="send" checked> Send to Telegram (channel and users)</label>
-      <label><input type="checkbox" name="test"> Test trade (only you see it)</label>
+      <label><input type="checkbox" name="test"> Test trade (website only, only you see it)</label>
     </p>
-    <p class="dim">Test trades are never sent to users or the channel. With the box ticked, only your own bot chat gets them.</p>
+    <p class="dim">Test trades are never sent to Telegram, even with the send box ticked.</p>
     <button id="saveBtn" class="primary"></button> <button type="button" id="cancel">Cancel</button>
     <datalist id="symbols"></datalist>
   </form>
@@ -155,7 +155,6 @@ function render() {
     if (k === 'stats') return;
     b.textContent = `${k === 'active' ? 'Active' : 'Ended'} (${groups[k].length})`;
   });
-  $('testBtn').hidden = $('clearTestBtn').hidden = !state.admin;
   $('newBtn').hidden = $('setBtn').hidden = $('actBtn').hidden = !state.admin;
   if (!state.admin) $('settings').hidden = $('activity').hidden = true;
   if (!state.admin) form.hidden = true;
@@ -286,12 +285,6 @@ f.type.onchange = () => { const l = f.type.value === 'LIMIT'; f.entry.required =
 document.querySelectorAll('.tab').forEach(b => b.onclick = () => { tab = b.dataset.tab; render(); });
 $('search').oninput = render;
 $('newBtn').onclick = () => openForm();
-$('testBtn').onclick = run(async () => { await api('/api/test-trades', 'POST'); await load(); toast('Test trades added'); });
-$('clearTestBtn').onclick = run(async () => {
-  if (!confirm('Delete all test trades?')) return;
-  for (const t of state.trades.filter(t => t.test)) await api('/api/trades?id=' + t.id, 'DELETE');
-  await load();
-});
 $('cancel').onclick = () => form.hidden = true;
 $('out').onclick = run(async () => { await api('/api/logout', 'POST'); form.hidden = true; showLogin(); });
 $('login').onsubmit = run(async () => { await api('/api/login', 'POST', {password: $('pw').value, fp: await fingerprint()}); $('pw').value = ''; await load(); });

@@ -186,27 +186,6 @@ def visible(admin):
             for t in list(db["trades"]) if admin or not t.get("test")]
 
 
-def add_test_trades():
-    """One LONG and one SHORT with close TP/SL, so hits and alerts can be seen quickly."""
-    now = int(time.time() * 1000)
-    new = []
-    for symbol, side in (("BTCUSDT", "LONG"), ("ETHUSDT", "SHORT")):
-        price = prices.current(symbol)
-        if not price:
-            raise ValueError("No live price right now. Try again in a moment.")
-        d = 1 if side == "LONG" else -1
-        at = lambda pct: f"{float(price) * (1 + d * pct / 100):.2f}"
-        new.append({"id": str(uuid.uuid4()), "createdAt": now, "symbol": symbol, "side": side, "type": "MARKET",
-                    "entry": price, "tps": [at(0.2), at(0.4)], "sl": at(-0.2), "sl0": at(-0.2), "hit": [],
-                    "leverage": 10, "filled": True, "exit": None, "closedAt": None, "status": "OPEN",
-                    "note": "Test position", "test": True, "send": True})
-    with lock:
-        db["trades"][:0] = new
-        save()
-    for t in new:
-        telegram.publish(t["id"])
-
-
 class Handler(BaseHTTPRequestHandler):
     timeout = 20
 
@@ -358,8 +337,6 @@ class Handler(BaseHTTPRequestHandler):
                         db["trades"].insert(0, old)
                     save()
                     telegram.publish(old["id"])
-            elif path == "/api/test-trades":
-                add_test_trades()
             elif path == "/api/activity/end":
                 target = str(self.body().get("id", ""))
                 for sid in [k for k in sessions if activity.rid(k) == target and k != self.sid()]:

@@ -34,8 +34,6 @@ def message(t):
         lines.append("⏳ Waiting for limit fill")
     if t["status"] == "CLOSED" and t.get("exit"):
         lines.append(f"🏁 Exit: <code>{e(t['exit'])}</code>")
-    if t.get("test"):
-        lines.insert(0, "🧪 <b>TEST TRADE</b>")
     if t["note"]:
         lines += ["", "📝 " + e(t["note"])]
     return "\n".join(lines)
@@ -62,14 +60,12 @@ def call(method, data, token=None, timeout=15):
 def targets(t, new):
     """Chats that get this trade, as (chat, message id). new=False only lists messages already sent."""
     import bot  # imported here because bot imports this module
+    if t.get("test"):  # test trades never go to Telegram
+        return []
     dm, out = t.get("dm", {}), []
-    if t.get("test"):  # test trades only ever go to the owner's own chat
-        wanted = [bot.ADMIN] if bot.ADMIN else []
-    else:
-        if CHAT and (t.get("tg") or (new and t.get("send", True))):
-            out.append((CHAT, t.get("tg")))
-        wanted = list(bot.users)  # removed users get no more updates
-    for uid in wanted:
+    if CHAT and (t.get("tg") or (new and t.get("send", True))):
+        out.append((CHAT, t.get("tg")))
+    for uid in list(bot.users):  # removed users get no more updates
         if uid in dm or (new and t.get("send", True)):
             out.append((uid, dm.get(uid)))
     return out
