@@ -6,6 +6,7 @@ from urllib.parse import urlparse, parse_qs
 from urllib.request import urlopen
 
 import activity
+import bot
 import prices
 import telegram
 
@@ -397,5 +398,6 @@ class Server(ThreadingHTTPServer):
 activity.start()
 telegram.start(db, lock, save)
 prices.start(db, lock, save)
+bot.start(db, lock)
 print(f"Running on port {PORT}")
 Server(("0.0.0.0", PORT), Handler).serve_forever()

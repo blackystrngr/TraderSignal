@@ -39,12 +39,12 @@ def message(t):
     return "\n".join(lines)
 
 
-def call(method, data, token=None):
+def call(method, data, token=None, timeout=15):
     req = Request(f"https://api.telegram.org/bot{token or TOKEN}/{method}",
                   json.dumps(data).encode(), {"Content-Type": "application/json"})
     for _ in range(3):
         try:
-            with urlopen(req, timeout=15) as r:
+            with urlopen(req, timeout=timeout) as r:
                 return json.load(r)["result"]
         except HTTPError as err:
             info = json.load(err)

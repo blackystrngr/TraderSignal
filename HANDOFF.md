@@ -69,6 +69,11 @@ The fingerprint is a hash of browser properties made in index.html at login. It 
 The login page tells users that visits are logged. IP is the direct TCP peer; behind a reverse proxy, read X-Forwarded-For instead.
 Not built: IP geolocation, blocking an IP or device.
 
+## Private bot (bot.py)
+Long-polls getUpdates with the same token as the channel. Owner = TELEGRAM_ADMIN_ID (env only).
+Approved IDs are in bot_users.json (mode 600). Access is checked on every message and button; groups are ignored.
+Read-only views of Active, Ended and Performance; no trade editing through the bot. No push messages to users.
+
 ## Rules
 Never expose settings.json or backup files.
 Never commit passwords or the bot token. Keep admin checks on the server. Render user text with textContent / html.escape.
