@@ -284,6 +284,12 @@ async function load() {
 f.type.onchange = () => { const l = f.type.value === 'LIMIT'; f.entry.required = l; f.entry.placeholder = l ? 'Limit entry price' : 'Entry price (blank: current price)'; };
 document.querySelectorAll('.tab').forEach(b => b.onclick = () => { tab = b.dataset.tab; render(); });
 $('search').oninput = render;
+// no saved-entry dropdowns or keyboard predictions (password boxes are left to the browser)
+document.querySelectorAll('form, textarea, input:not([type=password]):not([type=checkbox])').forEach(x => {
+  x.setAttribute('autocomplete', 'off');
+  x.setAttribute('autocorrect', 'off');
+  x.setAttribute('spellcheck', 'false');
+});
 $('newBtn').onclick = () => openForm();
 $('cancel').onclick = () => form.hidden = true;
 $('out').onclick = run(async () => { await api('/api/logout', 'POST'); form.hidden = true; showLogin(); });
