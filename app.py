@@ -190,6 +190,9 @@ def clean_checklist(b):
     return c
 
 
+REQUIRED = ("scale", "occurred", "choch", "risk")  # questions 2, 4, 6 and 8 must be "yes"
+
+
 def visible(admin):
     """Test trades are for the admin only. Bot users' chat IDs never leave the server."""
     hidden = {"dm"} if admin else {"dm", "checklist"}  # the checklist is the admin's private notes
@@ -339,7 +342,15 @@ class Handler(BaseHTTPRequestHandler):
                     old = next((t for t in db["trades"] if t["id"] == b.get("id")), None)
                     if b.get("id") and not old:
                         raise ValueError("Trade not found")
+                    checks = None
+                    if not old:  # a new trade has to pass the checklist first
+                        sent = b.get("checklist")
+                        checks = clean_checklist(sent if isinstance(sent, dict) else {})
+                        if any(checks[k] != "yes" for k in REQUIRED):
+                            raise ValueError("Checklist not passed: questions 2, 4, 6 and 8 must be Yes")
                     trade = clean_trade(b, old)
+                    if checks:
+                        trade["checklist"] = checks
                     now = int(time.time() * 1000)
                     if old:
                         old.update(trade, updatedAt=now)

@@ -5,7 +5,8 @@
 <title>Signal desk</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700&display=swap">
 <style>
-:root{color-scheme:dark;--bg:#0c1220;--panel:#151e31;--line:#27334d;--text:#e8eefc;--dim:#8d9ab8;--gold:#f3ba2f;--up:#2ebd85;--down:#f6465d}
+:root[data-theme=light]{color-scheme:light;--bg:#eef2f7;--panel:#fff;--line:#d5dde8;--text:#12263a;--dim:#5b6b82;--up:#08805a;--down:#c9243c;--req:#fff3cc}
+:root{--req:#2b2817;color-scheme:dark;--bg:#0c1220;--panel:#151e31;--line:#27334d;--text:#e8eefc;--dim:#8d9ab8;--gold:#f3ba2f;--up:#2ebd85;--down:#f6465d}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--text);font:15px Sora,system-ui,sans-serif;font-variant-numeric:tabular-nums}
 main{max-width:960px;margin:auto;padding:20px 16px}
@@ -27,10 +28,23 @@ h3{margin:0;font-size:18px}.dim{color:var(--dim);font-size:12px}
 .price{display:flex;justify-content:space-between;width:100%;margin-top:6px}
 #toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--gold);color:#111;padding:10px 18px;border-radius:8px}
 [hidden]{display:none!important}
+.split{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:14px;margin:14px 0;align-items:start}.split.solo{grid-template-columns:1fr}.split>.panel{margin:0}
+@media(max-width:780px){.split{grid-template-columns:1fr}}
+.q.req{background:var(--req);padding-left:8px;padding-right:8px}
+#lock{border:0;padding:0;margin:0;min-width:0}#lock:disabled{opacity:.35}
+#lockMsg{background:var(--bg);border:1px solid var(--gold);border-radius:10px;padding:12px;margin:10px 0}
 h4{margin:18px 0 6px}
-.q{border:0;border-bottom:1px solid var(--line);margin:0;padding:10px 0}.q legend{float:left;width:100%;margin-bottom:6px}.q label{margin-right:18px;clear:left}
+.q{display:flex;flex-wrap:wrap;gap:8px;align-items:center;border-bottom:1px solid var(--line);padding:10px 0}.q>span{flex:1 1 200px}
+.q label{position:relative;cursor:pointer;min-width:58px;text-align:center;border:1px solid var(--line);border-radius:8px;padding:6px 14px;background:var(--bg)}
+.q label input{position:absolute;opacity:0;pointer-events:none}.q label:has(:checked){background:var(--text);border-color:var(--text);color:var(--bg);font-weight:600}
+.q label:has(:focus-visible){outline:2px solid var(--gold)}
 .wrap{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:13px}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
 </style>
+<script>
+// saved choice first, otherwise follow the device
+let saved; try { saved = localStorage.getItem('theme'); } catch {}
+document.documentElement.dataset.theme = saved || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+</script>
 </head>
 <body>
 <main>
@@ -40,9 +54,17 @@ h4{margin:18px 0 6px}
   <button class="primary">Log in</button>
 </form>
 <div id="app" hidden>
-  <header><h1>Signal desk</h1><div class="row"><button id="newBtn" class="primary">New trade</button><button id="actBtn">Activity</button><button id="setBtn">Settings</button><button id="out">Log out</button></div></header>
-  <form id="form" class="panel" hidden>
+  <header><h1>Signal desk</h1><div class="row"><button id="newBtn" class="primary">New trade</button><button id="actBtn">Activity</button><button id="setBtn">Settings</button><button id="themeBtn"></button><button id="out">Log out</button></div></header>
+  <div id="entry" class="split" hidden>
+  <form id="gate" class="panel">
+    <h3>1. Checklist</h3>
+    <p class="dim">Highlighted questions must be Yes.</p>
+    <div id="gateBody"></div>
+  </form>
+  <form id="form" class="panel">
     <h3 id="formTitle"></h3>
+    <p id="lockMsg" role="status"></p>
+    <fieldset id="lock">
     <div id="favs" class="row"></div>
     <div class="grid">
       <input name="symbol" list="symbols" placeholder="Coin, e.g. BTCUSDT" required>
@@ -62,9 +84,12 @@ h4{margin:18px 0 6px}
       <label><input type="checkbox" name="test"> Test trade (website only, only you see it)</label>
     </p>
     <p class="dim">Test trades are never sent to Telegram, even with the send box ticked.</p>
-    <button id="saveBtn" class="primary"></button> <button type="button" id="cancel">Cancel</button>
+    <button id="saveBtn" class="primary"></button>
+    </fieldset>
+    <p><button type="button" id="cancel">Cancel</button></p>
     <datalist id="symbols"></datalist>
   </form>
+  </div>
   <form id="checkForm" class="panel" hidden>
     <h3 id="checkTitle"></h3>
     <div id="checkBody"></div>
@@ -149,9 +174,12 @@ function openForm(t) {
   f.test.checked = !!t?.test;
   f.test.disabled = !!t;
   f.type.onchange();
-  $('formTitle').textContent = t ? 'Edit ' + t.symbol : 'New trade';
+  $('formTitle').textContent = t ? 'Edit ' + t.symbol : '2. Trade entry';
   $('saveBtn').textContent = t ? 'Save changes' : 'Post trade';
-  form.hidden = false; form.scrollIntoView();
+  $('gate').hidden = !!t; $('entry').classList.toggle('solo', !!t);
+  buildQuestions($('gateBody'));
+  updateGate();
+  $('entry').hidden = false; $('entry').scrollIntoView();
 }
 // [key, question, choices, key of the question that must be "yes" first]
 const YN = ['yes', 'no'];
@@ -168,34 +196,47 @@ const QUESTIONS = [
   ['risk', '8. Do you have proper risk management?', YN],
 ];
 const asked = c => QUESTIONS.filter(([, , , needs]) => !needs || c[needs] === 'yes');
-const complete = t => !!t.checklist && asked(t.checklist).every(([k]) => t.checklist[k]);
 let checkId = null;
-const answers = () => Object.fromEntries(new FormData($('checkForm')));
-function followUps() {
-  const a = answers();
-  QUESTIONS.forEach(([k, , , needs]) => { if (needs) $('q-' + k).hidden = a[needs] !== 'yes'; });
+const REQUIRED = ['scale', 'occurred', 'choch', 'risk'];  // questions 2, 4, 6 and 8
+const passed = c => REQUIRED.every(k => c?.[k] === 'yes');
+const answers = id => Object.fromEntries(new FormData($(id)));
+function followUps(id) {
+  const a = answers(id);
+  QUESTIONS.forEach(([k, , , needs]) => { if (needs) $(id).querySelector(`[data-q=${k}]`).hidden = a[needs] !== 'yes'; });
 }
-function openChecklist(t) {
-  checkId = t.id;
-  $('checkTitle').textContent = `Checklist: ${t.symbol} ${t.side}`;
-  $('checkBody').replaceChildren();
+function buildQuestions(body, values) {
+  body.replaceChildren();
   QUESTIONS.forEach(([key, text, choices]) => {
-    const box = el('fieldset', '', $('checkBody'), 'q'); box.id = 'q-' + key;
-    el('legend', text, box);
+    const box = el('div', '', body, REQUIRED.includes(key) ? 'q req' : 'q'); box.dataset.q = key;
+    el('span', text + (REQUIRED.includes(key) ? ' (required)' : ''), box);
     if (!choices) {
       const i = el('input', '', box); i.name = key; i.maxLength = 60; i.autocomplete = 'off';
-      i.value = t.checklist?.[key] || '';
+      i.value = values?.[key] || '';
       return;
     }
     choices.forEach(v => {
       const label = el('label', '', box), r = el('input', '', label);
-      r.type = 'radio'; r.name = key; r.value = v; r.checked = t.checklist?.[key] === v;
-      label.append(' ' + v[0].toUpperCase() + v.slice(1));
+      r.type = 'radio'; r.name = key; r.value = v; r.checked = values?.[key] === v;
+      label.append(v[0].toUpperCase() + v.slice(1));
     });
   });
-  followUps();
+}
+function openChecklist(t) {
+  checkId = t.id;
+  $('checkTitle').textContent = `Checklist: ${t.symbol} ${t.side}`;
+  buildQuestions($('checkBody'), t.checklist);
+  followUps('checkForm');
   $('checkForm').hidden = false; $('checkForm').scrollIntoView();
 }
+function updateGate() {
+  followUps('gate');
+  const a = answers('gate'), yes = REQUIRED.filter(k => a[k] === 'yes').length;
+  const open = !!editId || passed(a);
+  $('lock').disabled = !open;
+  $('lockMsg').hidden = !!editId;
+  $('lockMsg').textContent = open ? '✅ Passed: 4 of 4. Enter your trade.' : `🔒 Locked: ${yes} of 4 required answers are Yes.`;
+}
+const closeForm = () => $('entry').hidden = true;
 function checklist_(list, q) {
   const shown = state.trades.filter(t => t.symbol.includes(q));
   if (!shown.length) return el('p', 'No trades to check.', list, 'dim');
@@ -203,7 +244,7 @@ function checklist_(list, q) {
     const c = el('article', '', list, 'panel ' + t.side.toLowerCase()), head = el('header', '', c);
     el('h3', (t.test ? '🧪 ' : '') + t.symbol, head); el('span', t.side + ', ' + t.status.toLowerCase(), head, 'badge');
     el('p', new Date(t.createdAt).toLocaleString(), c, 'dim');
-    el('p', complete(t) ? '✅ Confirmed' : t.checklist && Object.values(t.checklist).some(Boolean) ? '🟡 Incomplete' : '⬜ Not checked', c);
+    el('p', passed(t.checklist) ? '✅ Passed' : t.checklist && Object.values(t.checklist).some(Boolean) ? '❌ Not passed' : '⬜ Not checked', c);
     if (t.checklist) asked(t.checklist).forEach(([k, text]) => { if (t.checklist[k]) el('div', `${text} ${t.checklist[k]}`, c, 'dim'); });
     el('button', t.checklist ? 'Edit checklist' : 'Fill checklist', c).onclick = () => openChecklist(t);
   });
@@ -214,13 +255,13 @@ function render() {
   document.querySelectorAll('.tab').forEach(b => {
     const k = b.dataset.tab;
     b.classList.toggle('on', k === tab);
-    if (k === 'check') { b.hidden = !state.admin; b.textContent = `Checklist (${state.trades.filter(t => !complete(t)).length} to check)`; return; }
+    if (k === 'check') { b.hidden = !state.admin; b.textContent = `Checklist (${state.trades.filter(t => !passed(t.checklist)).length} not passed)`; return; }
     if (k === 'stats') return;
     b.textContent = `${k === 'active' ? 'Active' : 'Ended'} (${groups[k].length})`;
   });
   $('newBtn').hidden = $('setBtn').hidden = $('actBtn').hidden = !state.admin;
   if (!state.admin) $('settings').hidden = $('activity').hidden = true;
-  if (!state.admin) form.hidden = true;
+  if (!state.admin) closeForm();
   $('favs').replaceChildren();
   state.favorites.forEach(s => { const b = el('button', '★ ' + s, $('favs')); b.type = 'button'; b.onclick = () => f.symbol.value = s; });
   const list = $('list'), q = $('search').value.trim().toUpperCase();
@@ -354,20 +395,29 @@ document.querySelectorAll('form, textarea, input:not([type=password]):not([type=
   x.setAttribute('autocorrect', 'off');
   x.setAttribute('spellcheck', 'false');
 });
-$('checkForm').onchange = followUps;
+$('checkForm').onchange = () => followUps('checkForm');
+$('gate').onchange = updateGate;
+$('gate').onsubmit = e => e.preventDefault();
+const themeLabel = () => $('themeBtn').textContent = document.documentElement.dataset.theme === 'light' ? '🌙 Dark' : '☀️ Light';
+$('themeBtn').onclick = () => {
+  const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+  document.documentElement.dataset.theme = next; themeLabel();
+  try { localStorage.setItem('theme', next); } catch {}
+};
+themeLabel();
 $('checkCancel').onclick = () => $('checkForm').hidden = true;
 $('checkForm').onsubmit = run(async () => {
-  await api('/api/checklist', 'POST', {...answers(), id: checkId});
+  await api('/api/checklist', 'POST', {...answers('checkForm'), id: checkId});
   $('checkForm').hidden = true; await load(); toast('Checklist saved');
 });
 $('newBtn').onclick = () => openForm();
-$('cancel').onclick = () => form.hidden = true;
-$('out').onclick = run(async () => { await api('/api/logout', 'POST'); form.hidden = $('checkForm').hidden = true; showLogin(); });
+$('cancel').onclick = closeForm;
+$('out').onclick = run(async () => { await api('/api/logout', 'POST'); closeForm(); $('checkForm').hidden = true; showLogin(); });
 $('login').onsubmit = run(async () => { await api('/api/login', 'POST', {password: $('pw').value, fp: await fingerprint()}); $('pw').value = ''; await load(); });
 $('favBtn').onclick = run(async () => { await api('/api/favorites', 'POST', {symbol: f.symbol.value}); await load(); });
 form.onsubmit = run(async () => {
   $('saveBtn').disabled = true;
-  try { await api('/api/trades', 'POST', {...Object.fromEntries(new FormData(form)), id: editId, was}); form.hidden = true; await load(); }
+  try { await api('/api/trades', 'POST', {...Object.fromEntries(new FormData(form)), id: editId, was, checklist: editId ? undefined : answers('gate')}); closeForm(); await load(); }
   finally { $('saveBtn').disabled = false; }
 });
 load().catch(() => {});
