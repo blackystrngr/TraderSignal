@@ -10,4 +10,5 @@ The list is in /opt/signals/bot_users.json. Views: /active, /ended, /stats, or t
 ## Sending and testing
 One checkbox in the trade form sends to the Telegram channel and bot users. A sent message keeps updating; delete the trade to remove it.
 A trade marked "Test trade" when created shows only to the admin on the website. It is never sent to Telegram or shown in the bot.
+The admin-only Checklist tab saves yes/no answers on each trade. Friends and Telegram never get them.
 Trades are stored in /opt/signals/data.json (back it up). Avoid " and \ in the password.

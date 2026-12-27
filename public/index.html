@@ -28,6 +28,7 @@ h3{margin:0;font-size:18px}.dim{color:var(--dim);font-size:12px}
 #toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--gold);color:#111;padding:10px 18px;border-radius:8px}
 [hidden]{display:none!important}
 h4{margin:18px 0 6px}
+.q{border:0;border-bottom:1px solid var(--line);margin:0;padding:10px 0}.q legend{float:left;width:100%;margin-bottom:6px}.q label{margin-right:18px;clear:left}
 .wrap{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:13px}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
 </style>
 </head>
@@ -50,7 +51,7 @@ h4{margin:18px 0 6px}
       <select name="type"><option value="MARKET">Market entry</option><option value="LIMIT">Limit entry</option></select>
       <input name="entry" type="number" step="any" min="0" placeholder="Limit price">
       <input name="leverage" type="number" min="1" max="150" step="1" placeholder="Leverage (1 to 150)" required>
-      <input name="tps" placeholder="Take profit" required>
+      <input name="tps" placeholder="Take profits: 70000, 72000" required>
       <input name="sl" type="number" step="any" min="0" placeholder="Stop loss" required>
       <select name="status"><option>OPEN</option><option>CLOSED</option><option>CANCELLED</option></select>
       <input name="exit" type="number" step="any" min="0" placeholder="Exit price if closing (blank: current)">
@@ -63,6 +64,11 @@ h4{margin:18px 0 6px}
     <p class="dim">Test trades are never sent to Telegram, even with the send box ticked.</p>
     <button id="saveBtn" class="primary"></button> <button type="button" id="cancel">Cancel</button>
     <datalist id="symbols"></datalist>
+  </form>
+  <form id="checkForm" class="panel" hidden>
+    <h3 id="checkTitle"></h3>
+    <div id="checkBody"></div>
+    <button class="primary">Save checklist</button> <button type="button" id="checkCancel">Close</button>
   </form>
   <section id="activity" class="panel" hidden><h3>Activity</h3><div id="actBody"></div></section>
   <section id="settings" class="panel" hidden>
@@ -90,7 +96,7 @@ h4{margin:18px 0 6px}
     <p><label class="dim"><input type="checkbox" id="rsTg"> Also delete these trades' messages in Telegram</label></p>
     <button id="reset">Delete all trades</button>
   </section>
-  <div class="row panel"><button class="tab on" data-tab="active"></button><button class="tab" data-tab="ended"></button><button class="tab" data-tab="stats">Performance</button><input id="search" placeholder="Search coin"></div>
+  <div class="row panel"><button class="tab on" data-tab="active"></button><button class="tab" data-tab="ended"></button><button class="tab" data-tab="stats">Performance</button><button class="tab" data-tab="check" hidden>Checklist</button><input id="search" placeholder="Search coin"></div>
   <div id="list"></div>
 </div>
 <div id="toast" role="status" hidden></div>
@@ -147,11 +153,68 @@ function openForm(t) {
   $('saveBtn').textContent = t ? 'Save changes' : 'Post trade';
   form.hidden = false; form.scrollIntoView();
 }
+// [key, question, choices, key of the question that must be "yes" first]
+const YN = ['yes', 'no'];
+const QUESTIONS = [
+  ['order', '1. Order: bullish or bearish?', ['bullish', 'bearish']],
+  ['scale', '2. Is the scale right?', YN],
+  ['active', '3. Is a model active?', YN],
+  ['taken', 'Are its targets taken out?', YN, 'active'],
+  ['occurred', '4. Has a model occurred?', YN],
+  ['model', 'Model name', null, 'occurred'],
+  ['before', '5. Are there any models before it?', YN],
+  ['choch', '6. Is the CHoCH timeframe scale right?', YN],
+  ['gap', '7. Are there any low gap candles?', YN],
+  ['risk', '8. Do you have proper risk management?', YN],
+];
+const asked = c => QUESTIONS.filter(([, , , needs]) => !needs || c[needs] === 'yes');
+const complete = t => !!t.checklist && asked(t.checklist).every(([k]) => t.checklist[k]);
+let checkId = null;
+const answers = () => Object.fromEntries(new FormData($('checkForm')));
+function followUps() {
+  const a = answers();
+  QUESTIONS.forEach(([k, , , needs]) => { if (needs) $('q-' + k).hidden = a[needs] !== 'yes'; });
+}
+function openChecklist(t) {
+  checkId = t.id;
+  $('checkTitle').textContent = `Checklist: ${t.symbol} ${t.side}`;
+  $('checkBody').replaceChildren();
+  QUESTIONS.forEach(([key, text, choices]) => {
+    const box = el('fieldset', '', $('checkBody'), 'q'); box.id = 'q-' + key;
+    el('legend', text, box);
+    if (!choices) {
+      const i = el('input', '', box); i.name = key; i.maxLength = 60; i.autocomplete = 'off';
+      i.value = t.checklist?.[key] || '';
+      return;
+    }
+    choices.forEach(v => {
+      const label = el('label', '', box), r = el('input', '', label);
+      r.type = 'radio'; r.name = key; r.value = v; r.checked = t.checklist?.[key] === v;
+      label.append(' ' + v[0].toUpperCase() + v.slice(1));
+    });
+  });
+  followUps();
+  $('checkForm').hidden = false; $('checkForm').scrollIntoView();
+}
+function checklist_(list, q) {
+  const shown = state.trades.filter(t => t.symbol.includes(q));
+  if (!shown.length) return el('p', 'No trades to check.', list, 'dim');
+  shown.forEach(t => {
+    const c = el('article', '', list, 'panel ' + t.side.toLowerCase()), head = el('header', '', c);
+    el('h3', (t.test ? '🧪 ' : '') + t.symbol, head); el('span', t.side + ', ' + t.status.toLowerCase(), head, 'badge');
+    el('p', new Date(t.createdAt).toLocaleString(), c, 'dim');
+    el('p', complete(t) ? '✅ Confirmed' : t.checklist && Object.values(t.checklist).some(Boolean) ? '🟡 Incomplete' : '⬜ Not checked', c);
+    if (t.checklist) asked(t.checklist).forEach(([k, text]) => { if (t.checklist[k]) el('div', `${text} ${t.checklist[k]}`, c, 'dim'); });
+    el('button', t.checklist ? 'Edit checklist' : 'Fill checklist', c).onclick = () => openChecklist(t);
+  });
+}
 function render() {
   const groups = {active: state.trades.filter(t => t.status === 'OPEN'), ended: state.trades.filter(t => t.status !== 'OPEN')};
+  if (!state.admin) { $('checkForm').hidden = true; $('checkBody').replaceChildren(); if (tab === 'check') tab = 'active'; }
   document.querySelectorAll('.tab').forEach(b => {
     const k = b.dataset.tab;
     b.classList.toggle('on', k === tab);
+    if (k === 'check') { b.hidden = !state.admin; b.textContent = `Checklist (${state.trades.filter(t => !complete(t)).length} to check)`; return; }
     if (k === 'stats') return;
     b.textContent = `${k === 'active' ? 'Active' : 'Ended'} (${groups[k].length})`;
   });
@@ -163,6 +226,7 @@ function render() {
   const list = $('list'), q = $('search').value.trim().toUpperCase();
   list.replaceChildren();
   if (tab === 'stats') return performance_(list, q);
+  if (tab === 'check') return checklist_(list, q);
   const shown = groups[tab].filter(t => t.symbol.includes(q));
   list.replaceChildren();
   if (!shown.length) el('p', q ? 'No coin matches your search.' : `No ${tab} trades yet.`, list, 'dim');
@@ -290,9 +354,15 @@ document.querySelectorAll('form, textarea, input:not([type=password]):not([type=
   x.setAttribute('autocorrect', 'off');
   x.setAttribute('spellcheck', 'false');
 });
+$('checkForm').onchange = followUps;
+$('checkCancel').onclick = () => $('checkForm').hidden = true;
+$('checkForm').onsubmit = run(async () => {
+  await api('/api/checklist', 'POST', {...answers(), id: checkId});
+  $('checkForm').hidden = true; await load(); toast('Checklist saved');
+});
 $('newBtn').onclick = () => openForm();
 $('cancel').onclick = () => form.hidden = true;
-$('out').onclick = run(async () => { await api('/api/logout', 'POST'); form.hidden = true; showLogin(); });
+$('out').onclick = run(async () => { await api('/api/logout', 'POST'); form.hidden = $('checkForm').hidden = true; showLogin(); });
 $('login').onsubmit = run(async () => { await api('/api/login', 'POST', {password: $('pw').value, fp: await fingerprint()}); $('pw').value = ''; await load(); });
 $('favBtn').onclick = run(async () => { await api('/api/favorites', 'POST', {symbol: f.symbol.value}); await load(); });
 form.onsubmit = run(async () => {

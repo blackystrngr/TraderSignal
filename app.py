@@ -180,9 +180,20 @@ def clean_trade(b, old):
             "sl": sl, "status": status, "note": str(b.get("note", ""))[:300]}
 
 
+def clean_checklist(b):
+    """Keep only known answers. An empty string means not answered yet."""
+    yn = lambda k: b.get(k) if b.get(k) in ("yes", "no") else ""
+    c = {"order": b.get("order") if b.get("order") in ("bullish", "bearish") else ""}
+    c.update({k: yn(k) for k in ("scale", "active", "occurred", "before", "choch", "gap", "risk")})
+    c["taken"] = yn("taken") if c["active"] == "yes" else ""  # follow-up questions
+    c["model"] = str(b.get("model") or "").strip()[:60] if c["occurred"] == "yes" else ""
+    return c
+
+
 def visible(admin):
     """Test trades are for the admin only. Bot users' chat IDs never leave the server."""
-    return [{**{k: v for k, v in t.items() if k != "dm"}, "pushed": bool(t.get("dm"))}
+    hidden = {"dm"} if admin else {"dm", "checklist"}  # the checklist is the admin's private notes
+    return [{**{k: v for k, v in t.items() if k not in hidden}, "pushed": bool(t.get("dm"))}
             for t in list(db["trades"]) if admin or not t.get("test")]
 
 
@@ -337,6 +348,15 @@ class Handler(BaseHTTPRequestHandler):
                         db["trades"].insert(0, old)
                     save()
                     telegram.publish(old["id"])
+            elif path == "/api/checklist":
+                b = self.body()
+                checks = clean_checklist(b)
+                with lock:  # saving a checklist never posts or changes anything in Telegram
+                    t = next((t for t in db["trades"] if t["id"] == b.get("id")), None)
+                    if not t:
+                        raise ValueError("Trade not found")
+                    t["checklist"] = checks
+                    save()
             elif path == "/api/activity/end":
                 target = str(self.body().get("id", ""))
                 for sid in [k for k in sessions if activity.rid(k) == target and k != self.sid()]:
