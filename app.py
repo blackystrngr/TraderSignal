@@ -7,6 +7,7 @@ from urllib.request import urlopen
 
 import activity
 import bot
+import trader
 import prices
 import telegram
 
@@ -197,9 +198,23 @@ REQUIRED = ("scale", "occurred", "choch", "happened")  # must be "yes"; OB skips
 
 def visible(admin):
     """Test trades are for the admin only. Bot users' chat IDs never leave the server."""
-    hidden = {"dm"} if admin else {"dm", "checklist"}  # the checklist is the admin's private notes
+    hidden = {"dm"} if admin else {"dm", "checklist", "real"}  # the checklist is the admin's private notes
     return [{**{k: v for k, v in t.items() if k not in hidden}, "pushed": bool(t.get("dm"))}
             for t in list(db["trades"]) if admin or not t.get("test")]
+
+
+def real_order(b):
+    """Validate the new trade like any other, then place it on Binance. Returns the fields to save."""
+    sent = b.get("checklist")
+    checks = clean_checklist(sent if isinstance(sent, dict) else {})
+    need = REQUIRED[:2] if checks["model"] == "OB" else REQUIRED
+    if any(checks[k] != "yes" for k in need):
+        raise ValueError("Checklist not passed: a required question is not Yes")
+    t = clean_trade({**b, "entry": "", "status": "OPEN"}, None)
+    if t["test"] or t["type"] != "MARKET" or len(t["tps"]) != 1:
+        raise ValueError("Real trades need: not a test, Market entry and exactly one take profit")
+    real = trader.open_trade(t["symbol"], t["side"], b.get("margin"), t["leverage"], t["tps"][0], t["sl"])
+    return {"real": real, "entry": real["entry"]}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -240,6 +255,11 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/":
             with open(os.path.join(BASE, "public", "index.html"), "rb") as f:
                 self.send(200, f.read(), "text/html; charset=utf-8")
+        elif path == "/api/account" and self.admin():
+            try:
+                self.send(200, trader.account())
+            except ValueError as e:
+                self.send(400, {"error": str(e)})
         elif not self.role():
             self.send(401, {"error": "Login required"})
         elif path == "/api/state":
@@ -311,6 +331,8 @@ class Handler(BaseHTTPRequestHandler):
                 name = time.strftime("backup-%Y%m%d-%H%M%S.json")
                 with open(os.path.join(BASE, name), "w") as f:
                     json.dump(db, f, indent=2)
+                if any(t.get("real", {}).get("open") for t in db["trades"]):
+                    raise ValueError("Close all Binance positions first")
                 old_trades = list(db["trades"])
                 count = len(old_trades)
                 db["trades"].clear()
@@ -340,6 +362,7 @@ class Handler(BaseHTTPRequestHandler):
                     save()
             elif path == "/api/trades":
                 b = self.body()
+                extra = real_order(b) if b.get("execute") and not b.get("id") else {}
                 with lock:
                     old = next((t for t in db["trades"] if t["id"] == b.get("id")), None)
                     if b.get("id") and not old:
@@ -354,6 +377,11 @@ class Handler(BaseHTTPRequestHandler):
                     trade = clean_trade(b, old)
                     if checks:
                         trade["checklist"] = checks
+                    trade.update(extra)
+                    if old and old.get("real", {}).get("open"):
+                        if any(trade[k] != old[k] for k in ("symbol", "side", "sl", "tps", "status")):
+                            raise ValueError("This trade is open on Binance. Use Close on Binance first; only the note can change")
+                        trade.update(entry=old["entry"], leverage=old["leverage"])
                     now = int(time.time() * 1000)
                     if old:
                         old.update(trade, updatedAt=now)
@@ -362,6 +390,18 @@ class Handler(BaseHTTPRequestHandler):
                         db["trades"].insert(0, old)
                     save()
                     telegram.publish(old["id"])
+                if extra:
+                    return self.send(200, {"warning": extra["real"]["warning"]})
+            elif path == "/api/real/close":
+                key = self.body().get("id")
+                t = next((t for t in db["trades"] if t["id"] == key and t.get("real", {}).get("open")), None)
+                if not t or t["real"]["live"] != trader.LIVE:
+                    raise ValueError("No open Binance position for this trade on this account")
+                with trader.busy:
+                    trader.close(t["symbol"])
+                    with lock:
+                        t["real"] = {**t["real"], "open": False}
+                        save()
             elif path == "/api/checklist":
                 b = self.body()
                 checks = clean_checklist(b)
@@ -390,6 +430,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(401, {"error": "Admin login required"})
         tid = parse_qs(url.query).get("id", [""])[0]
         with lock:
+            if any(t["id"] in self.path and t.get("real", {}).get("open") for t in db["trades"]):
+                return self.send(400, {"error": "Close it on Binance first"})
             for t in db["trades"]:
                 if t["id"] == tid:
                     telegram.remove(t)
@@ -440,5 +482,6 @@ activity.start()
 telegram.start(db, lock, save)
 prices.start(db, lock, save)
 bot.start(db, lock)
+trader.start(db, lock, save)
 print(f"Running on port {PORT}")
 Server(("0.0.0.0", PORT), Handler).serve_forever()

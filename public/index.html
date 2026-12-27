@@ -54,7 +54,7 @@ document.documentElement.dataset.theme = saved || (matchMedia('(prefers-color-sc
   <button class="primary">Log in</button>
 </form>
 <div id="app" hidden>
-  <header><h1>Signal desk</h1><div class="row"><button id="newBtn" class="primary">New trade</button><button id="actBtn">Activity</button><button id="setBtn">Settings</button><button id="themeBtn"></button><button id="out">Log out</button></div></header>
+  <header><h1>Signal desk</h1><div class="row"><button id="newBtn" class="primary">New trade</button><button id="accBtn">Binance account</button><button id="actBtn">Activity</button><button id="setBtn">Settings</button><button id="themeBtn"></button><button id="out">Log out</button></div></header>
   <div id="entry" class="split" hidden>
   <form id="gate" class="panel">
     <h3>1. Checklist</h3>
@@ -84,6 +84,10 @@ document.documentElement.dataset.theme = saved || (matchMedia('(prefers-color-sc
       <label><input type="checkbox" name="test"> Test trade (website only, only you see it)</label>
     </p>
     <p class="dim">Test trades are never sent to Telegram, even with the send box ticked.</p>
+    <div id="realBox">
+      <p><label><input type="checkbox" name="execute"> Execute as a real trade on Binance</label></p>
+      <p id="marginRow"><input name="margin" type="number" step="any" min="0" placeholder="Margin in USDT"> <span class="dim">Size = margin × leverage. Market entry, one take profit, isolated margin.</span></p>
+    </div>
     <button id="saveBtn" class="primary"></button>
     </fieldset>
     <p><button type="button" id="cancel">Cancel</button></p>
@@ -95,6 +99,7 @@ document.documentElement.dataset.theme = saved || (matchMedia('(prefers-color-sc
     <div id="checkBody"></div>
     <button class="primary">Save checklist</button> <button type="button" id="checkCancel">Close</button>
   </form>
+  <section id="account" class="panel" hidden><h3>Binance futures account</h3><div id="accBody"></div></section>
   <section id="activity" class="panel" hidden><h3>Activity</h3><div id="actBody"></div></section>
   <section id="settings" class="panel" hidden>
     <h3>Settings</h3>
@@ -177,6 +182,7 @@ function openForm(t) {
   $('formTitle').textContent = t ? 'Edit ' + t.symbol : '2. Trade entry';
   $('saveBtn').textContent = t ? 'Save changes' : 'Post trade';
   $('gate').hidden = !!t; $('entry').classList.toggle('solo', !!t);
+  $('realBox').hidden = !!t; realMode();
   buildQuestions($('gateBody'));
   updateGate();
   $('entry').hidden = false; $('entry').scrollIntoView();
@@ -246,6 +252,22 @@ function updateGate() {
   $('lockMsg').textContent = open ? `✅ Passed: ${need.length} of ${need.length}. Enter your trade.` : `🔒 Locked: ${yes} of ${need.length} required answers are Yes.`;
 }
 const closeForm = () => $('entry').hidden = true;
+function realMode() {
+  const on = f.execute.checked;
+  $('marginRow').hidden = !on; f.margin.required = on;
+  if (!editId) $('saveBtn').textContent = on ? 'Execute real trade' : 'Post trade';
+}
+const money = v => (+v).toFixed(2) + ' USDT';
+async function loadAccount() {
+  const box = $('accBody');
+  let a; try { a = await api('/api/account'); } catch (e) { box.replaceChildren(); return el('p', e.message, box, 'dim'); }
+  box.replaceChildren();
+  el('p', a.live ? '🔴 LIVE: real money' : '🧪 Demo account: practice money', box);
+  [['Wallet balance', a.totalWalletBalance], ['Available', a.availableBalance], ['Margin balance', a.totalMarginBalance], ['Unrealized PnL', a.totalUnrealizedProfit]].forEach(([k, v]) => el('div', `${k}: ${money(v)}`, box));
+  el('p', `Largest margin allowed per trade: ${a.max_margin} USDT`, box, 'dim');
+  if (!a.positions.length) return el('p', 'No open positions.', box, 'dim');
+  table(box, ['Coin', 'Size', 'Entry', 'Mark', 'PnL', 'Liquidation'], a.positions.map(p => [p.symbol, p.positionAmt, p.entryPrice, p.markPrice, money(p.unRealizedProfit), p.liquidationPrice]));
+}
 function checklist_(list, q) {
   const shown = state.trades.filter(t => t.symbol.includes(q));
   if (!shown.length) return el('p', 'No trades to check.', list, 'dim');
@@ -268,7 +290,8 @@ function render() {
     if (k === 'stats') return;
     b.textContent = `${k === 'active' ? 'Active' : 'Ended'} (${groups[k].length})`;
   });
-  $('newBtn').hidden = $('setBtn').hidden = $('actBtn').hidden = !state.admin;
+  $('accBtn').hidden = $('newBtn').hidden = $('setBtn').hidden = $('actBtn').hidden = !state.admin;
+  if (!state.admin) $('account').hidden = true;
   if (!state.admin) $('settings').hidden = $('activity').hidden = true;
   if (!state.admin) closeForm();
   $('favs').replaceChildren();
@@ -300,6 +323,11 @@ function render() {
     if (t.note) el('p', t.note, c);
     el('p', new Date(t.createdAt).toLocaleString() + (t.updatedAt ? ' (edited)' : ''), c, 'dim');
     if (!state.admin) return;
+    if (t.real) el('p', `💰 ${t.real.live ? 'Live' : 'Demo'} order: ${t.real.margin} USDT margin, size ${t.real.qty}, ${t.real.open ? 'open on Binance' : 'closed on Binance'}`, c);
+    if (t.real?.warning && t.real.open) el('p', '⚠️ ' + t.real.warning, c);
+    if (t.real?.open) el('button', 'Close on Binance', c).onclick = run(async () => {
+      if (confirm(`Close the ${t.symbol} position at market now?`)) { await api('/api/real/close', 'POST', {id: t.id}); await load(); toast('Position closed'); }
+    });
     const row = el('div', '', c, 'row');
     el('button', 'Edit', row).onclick = () => openForm(t);
     el('button', 'Delete', row).onclick = run(async () => {
@@ -420,17 +448,22 @@ $('checkForm').onsubmit = run(async () => {
   $('checkForm').hidden = true; await load(); toast('Checklist saved');
 });
 $('newBtn').onclick = () => openForm();
+f.execute.onchange = realMode;
+$('accBtn').onclick = run(async () => { $('account').hidden = !$('account').hidden; if (!$('account').hidden) await loadAccount(); });
 $('cancel').onclick = closeForm;
 $('out').onclick = run(async () => { await api('/api/logout', 'POST'); closeForm(); $('checkForm').hidden = true; showLogin(); });
 $('login').onsubmit = run(async () => { await api('/api/login', 'POST', {password: $('pw').value, fp: await fingerprint()}); $('pw').value = ''; await load(); });
 $('favBtn').onclick = run(async () => { await api('/api/favorites', 'POST', {symbol: f.symbol.value}); await load(); });
 form.onsubmit = run(async () => {
+  const data = {...Object.fromEntries(new FormData(form)), id: editId, was, checklist: editId ? undefined : answers('gate')};
+  if (data.execute && !confirm(`Place a REAL ${data.side} on ${data.symbol.toUpperCase()}?\nMargin ${data.margin} USDT at ${data.leverage}x\nTake profit ${data.tps}, stop loss ${data.sl}`)) return;
   $('saveBtn').disabled = true;
-  try { await api('/api/trades', 'POST', {...Object.fromEntries(new FormData(form)), id: editId, was, checklist: editId ? undefined : answers('gate')}); closeForm(); await load(); }
+  try { const r = await api('/api/trades', 'POST', data); closeForm(); await load(); if (r.warning) alert(r.warning); }
   finally { $('saveBtn').disabled = false; }
 });
 load().catch(() => {});
 setInterval(() => { if (!$('app').hidden) load().catch(() => {});
+  if (!$('account').hidden) loadAccount();
   if (!$('activity').hidden) loadActivity().catch(() => {}); }, 5000);
 </script>
 </body>

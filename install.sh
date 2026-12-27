@@ -5,7 +5,7 @@ CERTS=/root/cert/kisal.blackstrngr.qzz.io
 apt-get install -y python3
 id signals &>/dev/null || useradd -r -s /usr/sbin/nologin signals
 mkdir -p /opt/signals
-cp -r app.py bot.py telegram.py prices.py activity.py public /opt/signals/
+cp -r app.py trader.py bot.py telegram.py prices.py activity.py public /opt/signals/
 chown -R signals:signals /opt/signals
 if [ ! -f /etc/signals.env ]; then
   read -rsp "New admin password (8+ characters): " PW; echo
@@ -27,6 +27,13 @@ fi
 if ! grep -q '^TELEGRAM_ADMIN_ID=' /etc/signals.env; then
   read -rp "Your own Telegram ID, to manage bot users (Enter to skip; send /id to the bot to get it): " AID
   if [[ "$AID" =~ ^[0-9]+$ ]]; then printf 'TELEGRAM_ADMIN_ID="%s"\n' "$AID" >> /etc/signals.env; fi
+fi
+if ! grep -q '^BINANCE_API_KEY=' /etc/signals.env; then
+  read -rsp "Binance Futures DEMO API key (Enter to skip): " BK; echo
+  if [ -n "$BK" ]; then
+    read -rsp "Binance API secret: " BS; echo
+    printf 'BINANCE_API_KEY="%s"\nBINANCE_API_SECRET="%s"\nBINANCE_LIVE="0"\nBINANCE_MAX_MARGIN="100"\n' "$BK" "$BS" >> /etc/signals.env
+  fi
 fi
 cat > /etc/systemd/system/signals.service <<UNIT
 [Unit]
