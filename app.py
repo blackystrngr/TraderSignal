@@ -184,13 +184,15 @@ def clean_checklist(b):
     """Keep only known answers. An empty string means not answered yet."""
     yn = lambda k: b.get(k) if b.get(k) in ("yes", "no") else ""
     c = {"order": b.get("order") if b.get("order") in ("bullish", "bearish") else ""}
-    c.update({k: yn(k) for k in ("scale", "active", "occurred", "before", "choch", "gap", "risk")})
+    c.update({k: yn(k) for k in ("scale", "active", "occurred", "before", "choch", "gap", "happened")})
     c["taken"] = yn("taken") if c["active"] == "yes" else ""  # follow-up questions
     c["model"] = str(b.get("model") or "").strip()[:60] if c["occurred"] == "yes" else ""
+    if c["model"] == "OB":  # the OB model needs no CHoCH
+        c["choch"] = c["happened"] = ""
     return c
 
 
-REQUIRED = ("scale", "occurred", "choch", "risk")  # questions 2, 4, 6 and 8 must be "yes"
+REQUIRED = ("scale", "occurred", "choch", "happened")  # must be "yes"; OB skips the CHoCH two
 
 
 def visible(admin):
@@ -346,8 +348,9 @@ class Handler(BaseHTTPRequestHandler):
                     if not old:  # a new trade has to pass the checklist first
                         sent = b.get("checklist")
                         checks = clean_checklist(sent if isinstance(sent, dict) else {})
-                        if any(checks[k] != "yes" for k in REQUIRED):
-                            raise ValueError("Checklist not passed: questions 2, 4, 6 and 8 must be Yes")
+                        need = REQUIRED[:2] if checks["model"] == "OB" else REQUIRED
+                        if any(checks[k] != "yes" for k in need):
+                            raise ValueError("Checklist not passed: a required question is not Yes")
                     trade = clean_trade(b, old)
                     if checks:
                         trade["checklist"] = checks

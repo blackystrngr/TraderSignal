@@ -187,22 +187,27 @@ const QUESTIONS = [
   ['order', '1. Order: bullish or bearish?', ['bullish', 'bearish']],
   ['scale', '2. Is the scale right?', YN],
   ['active', '3. Is a model active?', YN],
-  ['taken', 'Are its targets taken out?', YN, 'active'],
+  ['taken', 'Is the original target taken?', YN, 'active'],
   ['occurred', '4. Has a model occurred?', YN],
   ['model', 'Model name', null, 'occurred'],
   ['before', '5. Are there any models before it?', YN],
   ['choch', '6. Is the CHoCH timeframe scale right?', YN],
   ['gap', '7. Are there any low gap candles?', YN],
-  ['risk', '8. Do you have proper risk management?', YN],
+  ['happened', '8. Has the CHoCH happened?', YN],
 ];
-const asked = c => QUESTIONS.filter(([, , , needs]) => !needs || c[needs] === 'yes');
+const MODELS = ['Cluster Model', 'FGL Model', 'FTS Model', 'LS', 'SOL Model', 'Stair Model', 'UM Model', 'VSR Model', 'WMS Model', 'Minor', 'Decoy', 'OB'];
+const CHOCH = ['choch', 'happened'];  // the OB model needs neither
+const isOB = c => c?.occurred === 'yes' && c.model === 'OB';
+const applies = (c, key, needs) => (!needs || c[needs] === 'yes') && !(CHOCH.includes(key) && isOB(c));
+const asked = c => QUESTIONS.filter(([k, , , needs]) => applies(c, k, needs));
 let checkId = null;
-const REQUIRED = ['scale', 'occurred', 'choch', 'risk'];  // questions 2, 4, 6 and 8
-const passed = c => REQUIRED.every(k => c?.[k] === 'yes');
+const REQUIRED = ['scale', 'occurred', 'choch', 'happened'];
+const required = c => REQUIRED.filter(k => !(CHOCH.includes(k) && isOB(c)));
+const passed = c => required(c).every(k => c?.[k] === 'yes');
 const answers = id => Object.fromEntries(new FormData($(id)));
 function followUps(id) {
   const a = answers(id);
-  QUESTIONS.forEach(([k, , , needs]) => { if (needs) $(id).querySelector(`[data-q=${k}]`).hidden = a[needs] !== 'yes'; });
+  QUESTIONS.forEach(([k, , , needs]) => { $(id).querySelector(`[data-q=${k}]`).hidden = !applies(a, k, needs); });
 }
 function buildQuestions(body, values) {
   body.replaceChildren();
@@ -210,8 +215,12 @@ function buildQuestions(body, values) {
     const box = el('div', '', body, REQUIRED.includes(key) ? 'q req' : 'q'); box.dataset.q = key;
     el('span', text + (REQUIRED.includes(key) ? ' (required)' : ''), box);
     if (!choices) {
-      const i = el('input', '', box); i.name = key; i.maxLength = 60; i.autocomplete = 'off';
-      i.value = values?.[key] || '';
+      const list = el('select', '', box), old = values?.[key] || '';
+      list.name = key;
+      el('option', 'Choose a model', list).value = '';
+      // keep a name typed before this list existed
+      (old && !MODELS.includes(old) ? [...MODELS, old] : MODELS).forEach(m => el('option', m, list).value = m);
+      list.value = old;
       return;
     }
     choices.forEach(v => {
@@ -230,11 +239,11 @@ function openChecklist(t) {
 }
 function updateGate() {
   followUps('gate');
-  const a = answers('gate'), yes = REQUIRED.filter(k => a[k] === 'yes').length;
+  const a = answers('gate'), need = required(a), yes = need.filter(k => a[k] === 'yes').length;
   const open = !!editId || passed(a);
   $('lock').disabled = !open;
   $('lockMsg').hidden = !!editId;
-  $('lockMsg').textContent = open ? '✅ Passed: 4 of 4. Enter your trade.' : `🔒 Locked: ${yes} of 4 required answers are Yes.`;
+  $('lockMsg').textContent = open ? `✅ Passed: ${need.length} of ${need.length}. Enter your trade.` : `🔒 Locked: ${yes} of ${need.length} required answers are Yes.`;
 }
 const closeForm = () => $('entry').hidden = true;
 function checklist_(list, q) {
