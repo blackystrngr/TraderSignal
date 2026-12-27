@@ -266,7 +266,7 @@ async function loadAccount() {
   [['Wallet balance', a.totalWalletBalance], ['Available', a.availableBalance], ['Margin balance', a.totalMarginBalance], ['Unrealized PnL', a.totalUnrealizedProfit]].forEach(([k, v]) => el('div', `${k}: ${money(v)}`, box));
   el('p', `Largest margin allowed per trade: ${a.max_margin} USDT`, box, 'dim');
   if (!a.positions.length) return el('p', 'No open positions.', box, 'dim');
-  table(box, ['Coin', 'Size', 'Entry', 'Mark', 'PnL', 'Liquidation'], a.positions.map(p => [p.symbol, p.positionAmt, p.entryPrice, p.markPrice, money(p.unRealizedProfit), p.liquidationPrice]));
+  table(box, ['Coin', 'Side', 'Size', 'Entry', 'Take profit', 'Stop loss', 'Mark', 'PnL', 'Liquidation'], a.positions.map(p => [p.symbol, p.side === 'LONG' ? '🟢 Long' : '🔴 Short', Math.abs(p.positionAmt), p.entryPrice, p.tp || 'None', p.sl || '⚠️ None', p.markPrice, money(p.unRealizedProfit), p.liquidationPrice]));
 }
 function checklist_(list, q) {
   const shown = state.trades.filter(t => t.symbol.includes(q));

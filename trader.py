@@ -131,11 +131,18 @@ def open_trade(symbol, side, margin, leverage, tp, sl):
 def account():
     a = call("GET", "/fapi/v3/account")
     rows = call("GET", "/fapi/v3/positionRisk")
+    orders = call("GET", "/fapi/v1/openAlgoOrders")  # also finds TP/SL set inside Binance
+
+    def trigger(symbol, start):
+        return ", ".join(o["triggerPrice"] for o in orders
+                         if o["symbol"] == symbol and str(o.get("orderType") or o.get("type")).startswith(start))
     return {"live": LIVE, "max_margin": MAX_MARGIN,
             **{k: a[k] for k in ("totalWalletBalance", "availableBalance", "totalMarginBalance",
                                  "totalUnrealizedProfit")},
-            "positions": [{k: p[k] for k in ("symbol", "positionAmt", "entryPrice", "markPrice",
-                                             "unRealizedProfit", "liquidationPrice")}
+            "positions": [{**{k: p[k] for k in ("symbol", "positionAmt", "entryPrice", "markPrice",
+                                                "unRealizedProfit", "liquidationPrice")},
+                           "side": "LONG" if Decimal(p["positionAmt"]) > 0 else "SHORT",
+                           "tp": trigger(p["symbol"], "TAKE"), "sl": trigger(p["symbol"], "STOP")}
                           for p in rows if Decimal(p["positionAmt"]) != 0]}
 
 
