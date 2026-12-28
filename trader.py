@@ -3,9 +3,10 @@ import hashlib, hmac, json, os, threading, time, uuid
 import urllib.error, urllib.parse, urllib.request
 from decimal import Decimal, ROUND_DOWN, ROUND_HALF_UP
 
-KEY = os.environ.get("BINANCE_API_KEY", "").strip()
-SECRET = os.environ.get("BINANCE_API_SECRET", "").strip()
 LIVE = os.environ.get("BINANCE_LIVE", "").strip() == "1"
+PREFIX = "BINANCE_API" if LIVE else "BINANCE_DEMO_API"  # each account has its own key pair
+KEY = os.environ.get(PREFIX + "_KEY", "").strip()
+SECRET = os.environ.get(PREFIX + "_SECRET", "").strip()
 MAX_MARGIN = float(os.environ.get("BINANCE_MAX_MARGIN") or 100)  # USDT per trade
 BASE = "https://fapi.binance.com" if LIVE else "https://demo-fapi.binance.com"
 busy = threading.Lock()  # one order action at a time
@@ -14,7 +15,7 @@ busy = threading.Lock()  # one order action at a time
 def call(method, path, signed=True, **params):
     if signed:
         if not (KEY and SECRET):
-            raise ValueError("Binance API key is not set up on the server")
+            raise ValueError(f"{PREFIX}_KEY and {PREFIX}_SECRET are not set on the server")
         params.update(timestamp=int(time.time() * 1000), recvWindow=5000)
     query = urllib.parse.urlencode(params)
     if signed:

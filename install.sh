@@ -28,13 +28,21 @@ if ! grep -q '^TELEGRAM_ADMIN_ID=' /etc/signals.env; then
   read -rp "Your own Telegram ID, to manage bot users (Enter to skip; send /id to the bot to get it): " AID
   if [[ "$AID" =~ ^[0-9]+$ ]]; then printf 'TELEGRAM_ADMIN_ID="%s"\n' "$AID" >> /etc/signals.env; fi
 fi
-if ! grep -q '^BINANCE_API_KEY=' /etc/signals.env; then
-  read -rsp "Binance Futures DEMO API key (Enter to skip): " BK; echo
-  if [ -n "$BK" ]; then
-    read -rsp "Binance API secret: " BS; echo
-    printf 'BINANCE_API_KEY="%s"\nBINANCE_API_SECRET="%s"\nBINANCE_LIVE="0"\nBINANCE_MAX_MARGIN="100"\n' "$BK" "$BS" >> /etc/signals.env
-  fi
+# Older installs kept the demo keys under BINANCE_API_*: move them once
+if ! grep -q '^BINANCE_DEMO_API_KEY=' /etc/signals.env && ! grep -Eq '^BINANCE_LIVE="?1"?$' /etc/signals.env; then
+  sed -i 's/^BINANCE_API_KEY=/BINANCE_DEMO_API_KEY=/; s/^BINANCE_API_SECRET=/BINANCE_DEMO_API_SECRET=/' /etc/signals.env
 fi
+ask_keys() {  # $1 = variable prefix, $2 = account name. Empty lines are written if skipped.
+  grep -q "^$1_KEY=" /etc/signals.env && return 0
+  local BK BS=""
+  read -rsp "Binance Futures $2 API key (Enter to skip): " BK; echo
+  if [ -n "$BK" ]; then read -rsp "Binance Futures $2 API secret: " BS; echo; fi
+  printf '%s_KEY="%s"\n%s_SECRET="%s"\n' "$1" "$BK" "$1" "$BS" >> /etc/signals.env
+}
+ask_keys BINANCE_DEMO_API DEMO
+ask_keys BINANCE_API LIVE
+grep -q '^BINANCE_LIVE=' /etc/signals.env || echo 'BINANCE_LIVE="0"' >> /etc/signals.env
+grep -q '^BINANCE_MAX_MARGIN=' /etc/signals.env || echo 'BINANCE_MAX_MARGIN="100"' >> /etc/signals.env
 cat > /etc/systemd/system/signals.service <<UNIT
 [Unit]
 Description=Trade signals

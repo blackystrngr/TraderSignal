@@ -186,7 +186,7 @@ def clean_checklist(b):
     """Keep only known answers. An empty string means not answered yet."""
     yn = lambda k: b.get(k) if b.get(k) in ("yes", "no") else ""
     c = {"order": b.get("order") if b.get("order") in ("bullish", "bearish") else ""}
-    c.update({k: yn(k) for k in ("scale", "active", "occurred", "before", "choch", "gap", "happened")})
+    c.update({k: yn(k) for k in ("scale", "active", "occurred", "before", "choch", "gap", "happened", "exceptions")})
     c["taken"] = yn("taken") if c["active"] == "yes" else ""  # follow-up questions
     c["model"] = str(b.get("model") or "").strip()[:60] if c["occurred"] == "yes" else ""
     if c["model"] == "OB":  # the OB model needs no CHoCH
