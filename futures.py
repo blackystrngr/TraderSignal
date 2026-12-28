@@ -28,10 +28,11 @@ def hedge():
 
 def ticket(symbol):
     cfg = c("GET", "/fapi/v1/symbolConfig", symbol=symbol)[0]
-    br = c("GET", "/fapi/v1/leverageBracket", symbol=symbol)[0]["brackets"][0]
+    brackets = c("GET", "/fapi/v1/leverageBracket", symbol=symbol)[0]["brackets"]
+    br = brackets[0]
     return {"mark": c("GET", "/fapi/v1/premiumIndex", False, symbol=symbol)["markPrice"],
             "leverage": int(cfg["leverage"]), "marginType": cfg["marginType"], "hedge": hedge(),
-            "mmr": br["maintMarginRatio"], "max_leverage": br["initialLeverage"],
+            "mmr": br["maintMarginRatio"], "brackets": brackets, "max_leverage": br["initialLeverage"],
             "available": c("GET", "/fapi/v3/account")["availableBalance"], "max_margin": trader.MAX_MARGIN}
 
 

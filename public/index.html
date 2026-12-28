@@ -495,10 +495,23 @@ setInterval(() => { if (!$('app').hidden) load().catch(() => {});
 .fx .tag{background:var(--f);border-radius:4px;padding:2px 7px;font-size:12px;color:var(--m)}
 .fxsplit{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:24px;align-items:start}@media(max-width:780px){.fxsplit{grid-template-columns:1fr}}
 .fx h3{font-size:16px;margin:6px 0 10px}.fx fieldset{border:0;padding:0;margin:0;min-width:0}.fx fieldset:disabled{opacity:.3}
-.fx .lock{border:1px solid #f0b90b;border-radius:8px;padding:10px 12px;font-size:13px;margin-bottom:10px}
+.fx .size{text-align:center;margin:6px 0}.fx .size b{font-size:22px}.fx .lock{border:1px solid #f0b90b;border-radius:8px;padding:10px 12px;font-size:13px;margin-bottom:10px}
 .fx .q{font-size:13.5px}#accBody{max-width:560px;margin-inline:auto}
 .fx.sheet{position:fixed;left:0;right:0;bottom:0;margin:auto;max-width:480px;max-height:85vh;overflow:auto;z-index:20;background:var(--c);border-radius:20px 20px 0 0;padding:18px 18px calc(18px + env(safe-area-inset-bottom));box-shadow:0 0 0 100vmax #0009}
 .fx.sheet .primary{background:#f0b90b;color:#181a20}
+#account{--c:#0f1216;--f:#2a313c;--t:#f5f7fa;--m:#98a2b3;--up:#0ecb81;--down:#f6465d;--card:#181d25;--edge:#2b3340;box-shadow:0 12px 40px #0006}
+:root[data-theme=light] #account{--c:#f1f3f7;--f:#eef0f4;--t:#14181f;--m:#667085;--card:#fff;--edge:#e3e7ee;--up:#039e66;--down:#d9304e}
+.fxsplit>.fx{background:var(--card);border:1px solid var(--edge);border-radius:16px;padding:16px}
+.fx h3{border-left:4px solid #f0b90b;padding-left:10px}
+.fx fieldset:disabled{opacity:.5}.fx .lock{background:#f0b90b1f}
+.fx .q.req{background:none;box-shadow:inset 3px 0 0 #f0b90b;padding-left:12px}
+.fx .q label:has(input[value=yes]:checked),.fx .q label:has(input[value=bullish]:checked){background:var(--up);border-color:var(--up);color:#fff}
+.fx .q label:has(input[value=no]:checked),.fx .q label:has(input[value=bearish]:checked){background:var(--down);border-color:var(--down);color:#fff}
+.fx .kv span{text-decoration:underline dotted;text-underline-offset:4px}.fx .kv b{font-weight:600}
+.fx .long,.fx .short{border-radius:10px;font-size:17px;font-weight:700;padding:11px}.fx .long{background:linear-gradient(180deg,#14d98c,#06b571);box-shadow:0 6px 18px #0ecb8140}.fx .short{background:linear-gradient(180deg,#ff5a70,#e8344b);box-shadow:0 6px 18px #f6465d40}
+.fx .long small,.fx .short small{color:#fff;font-size:14px;font-weight:600;margin-top:2px}
+.fx fieldset:disabled .long,.fx fieldset:disabled .short{box-shadow:none}
+.fx.tabs .on{color:#f0b90b}
 </style>
 <script>
 const fx = {info: null, type: 'MARKET'};
@@ -540,6 +553,26 @@ const tgBox = option('Send to Telegram', true), exBox = option('Execute as real 
 const note = el('input', '', opts); note.placeholder = 'Note (optional)'; note.maxLength = 300;
 testBox.onchange = () => { tgBox.disabled = exBox.disabled = testBox.checked; estimate(); };
 exBox.onchange = estimate; tpBox.hidden = false;
+// Binance allows less leverage as a position gets bigger; these come from the account's own brackets
+const capAt = (i, lev) => Math.max(0, ...i.brackets.filter(b => b.initialLeverage >= lev).map(b => +b.notionalCap));
+const usdt = v => (+v).toLocaleString('en-US', {maximumFractionDigits: 2}) + ' USDT';
+async function levSheet(symbol, current, size) {
+  const i = await api('/api/fx?symbol=' + encodeURIComponent(symbol));
+  openSheet(`${symbol} leverage`, [['Leverage', current]], v => send({action: 'leverage', symbol, value: v}));
+  const input = sheet.querySelector('input'), bar = el('input', '', sheet), marks = el('div', '', sheet, 'marks'), info = el('div', '', sheet);
+  input.min = bar.min = 1; input.max = bar.max = i.max_leverage; bar.type = 'range'; bar.step = 1; bar.value = current; bar.setAttribute('aria-label', 'Leverage bar');
+  [0, .25, .5, .75, 1].forEach(x => el('span', Math.max(1, Math.round(i.max_leverage * x)) + 'x', marks));
+  sheet.insertBefore(info, sheet.lastElementChild.previousSibling); input.after(bar, marks);
+  const show = () => {
+    const lev = +input.value || 1, cap = capAt(i, lev); info.replaceChildren();
+    kv(info, 'Binance max for this coin', i.max_leverage + 'x'); kv(info, `Max position at ${lev}x`, usdt(cap));
+    if (!size) kv(info, `Order size: ${usdt(+cost.value || 0)} × ${lev}`, usdt((+cost.value || 0) * lev));
+    if (size) { kv(info, 'Your position size', usdt(size)); kv(info, 'Initial margin at this leverage', usdt(size / lev)); if (size > cap) el('p', 'Your position is too big for this leverage.', info, 'down'); }
+  };
+  bar.oninput = () => { input.value = bar.value; show(); };
+  input.oninput = () => { bar.value = input.value; show(); };
+  show();
+}
 // lock the whole ticket until the checklist passes
 const lock = document.createElement('fieldset'); lock.append(...root.childNodes); split.append(root);
 el('h3', '2. Trade entry', root); const lockMsg = el('div', '', root, 'lock'); root.append(lock); followUps2();
@@ -566,21 +599,23 @@ async function place(side) {
 }
 function estimate() {
   const i = fx.info; if (!i) return;
+  slider.style.background = `linear-gradient(90deg,#f0b90b ${slider.value}%,var(--f) ${slider.value}%)`;
   limit.hidden = types.value !== 'LIMIT'; tpBox.hidden = !tpsl.checked;
   const p = +(types.value === 'LIMIT' && limit.value ? limit.value : i.mark), m = +cost.value || 0, q = m * i.leverage / p, r = +i.mmr;
   avbl.replaceChildren(); kv(avbl, 'Available', n(i.available) + ' USDT'); kv(avbl, 'Mark price', px(i.mark));
   [[longInfo, 1], [shortInfo, -1]].forEach(([box, d]) => {
     const liq = !q ? 0 : i.marginType === 'ISOLATED' ? p * (1 - d / i.leverage) / (1 - d * r) : (p * q - d * +i.available) / (q * (1 - d * r));
-    box.replaceChildren(); kv(box, 'Est. liq. price', liq > 0 ? px(liq) : '--');
-    kv(box, 'Max open', n(Math.min(+i.available, i.max_margin) * i.leverage) + ' USDT'); kv(box, 'Cost', n(m) + ' USDT');
-    const b = (d > 0 ? longBtn : shortBtn).firstChild; b.textContent = (exBox.checked && !testBox.checked ? 'Open ' : 'Post ') + (d > 0 ? 'Long' : 'Short'); el('small', `≈ ${n(m * i.leverage)} USDT`, b);
+    box.replaceChildren(); kv(box, 'Liq. Price', liq > 0 ? px(liq) : '--');
+    kv(box, 'Max Open', n(Math.min(Math.min(+i.available, i.max_margin) * i.leverage, capAt(i, i.leverage))) + ' USDT'); kv(box, 'Cost', n(m) + ' USDT');
+    const b = (d > 0 ? longBtn : shortBtn).firstChild; b.textContent = (exBox.checked && !testBox.checked ? 'Open ' : 'Post ') + (d > 0 ? 'Long' : 'Short'); el('small', `≈ ${n(m * i.leverage, 5)} USDT`, b);
+    if (m * i.leverage > capAt(i, i.leverage)) el('p', `Binance limit at ${i.leverage}x is ${usdt(capAt(i, i.leverage))}`, box, 'down');
   });
 }
 async function loadTicket() {
   const symbol = coin.value.toUpperCase(); const i = fx.info = await api('/api/fx?symbol=' + encodeURIComponent(symbol));
   top3.replaceChildren(); lev.replaceChildren(); lev.className = 'seg';
   btn(top3, i.marginType === 'ISOLATED' ? 'Isolated' : 'Cross', () => send({action: 'marginType', symbol, value: i.marginType === 'ISOLATED' ? 'CROSSED' : 'ISOLATED'}, 'Switch margin mode?'));
-  btn(top3, i.leverage + 'x', () => openSheet(symbol + ' leverage (max ' + i.max_leverage + 'x)', [['Leverage', i.leverage]], v => send({action: 'leverage', symbol, value: v})));
+  btn(top3, i.leverage + 'x', () => levSheet(symbol, i.leverage));
   btn(top3, i.hedge ? 'Hedge mode' : 'One-way mode', () => send({action: 'mode', value: !i.hedge}, 'Switch position mode for the whole account?'));
   estimate();
 }
@@ -621,8 +656,14 @@ loadAccount = async function () {
     cell('Entry price', px(p.entryPrice)); cell('Mark price', px(p.markPrice)); cell('Liq. price', px(p.liquidationPrice));
     const who = {symbol: p.symbol, positionSide: p.positionSide};
     const row = el('div', '', c, 'seg');
-    btn(row, 'Leverage', () => openSheet(p.symbol + ' leverage', [['New leverage', p.leverage]], v => send({action: 'leverage', symbol: p.symbol, value: v})));
-    if (iso) btn(row, 'Margin', () => openSheet(p.symbol + ' margin', [['USDT to add (minus removes)', '']], v => send({...who, action: 'margin', value: v})));
+    btn(row, 'Leverage', () => levSheet(p.symbol, p.leverage, size));
+    if (iso) btn(row, 'Margin', () => {
+      openSheet(p.symbol + ' margin', [['USDT to add (minus removes)', '']], v => send({...who, action: 'margin', value: v}));
+      const info = el('div', '', sheet), input = sheet.querySelector('input'); input.after(info);
+      const show = () => { info.replaceChildren(); kv(info, 'Position size', `${usdt(size)} (${Math.abs(+p.positionAmt)} ${p.symbol.replace(/USDT$/, '')})`);
+        kv(info, 'Margin now', usdt(p.isolatedWallet)); kv(info, 'Margin after', usdt(+p.isolatedWallet + (+input.value || 0))); el('small', 'Adding or removing margin does not change the position size.', info); };
+      input.oninput = show; show();
+    });
     btn(row, 'TP/SL', () => openSheet(p.symbol + ' TP/SL', [['TP trigger price', ''], ['TP limit price (empty = market)', ''], ['SL trigger price', ''], ['SL limit price (empty = market)', '']],
       (a, b, c2, d) => send({...who, action: 'tpsl', tp: a, tpLimit: b, sl: c2, slLimit: d})));
     btn(row, 'Close', () => openSheet('Close ' + p.symbol, [['Limit price (empty = market, now)', '']], v => send({...who, action: 'close', price: v}, `Close this ${p.symbol} position ${v ? 'with a limit order at ' + v : 'at market now'}?`)));
