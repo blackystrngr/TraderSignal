@@ -62,7 +62,7 @@ document.documentElement.dataset.theme = saved || (matchMedia('(prefers-color-sc
   <div id="entry" class="split" hidden>
   <form id="gate" class="panel">
     <h3>1. Checklist</h3>
-    <p class="dim">Highlighted questions must be Yes.</p>
+    <p class="dim">Highlighted questions must have the required answer.</p>
     <div id="gateBody"></div>
   </form>
   <form id="form" class="panel">
@@ -212,9 +212,9 @@ const isOB = c => c?.occurred === 'yes' && c.model === 'OB';
 const applies = (c, key, needs) => (!needs || c[needs] === 'yes') && !(CHOCH.includes(key) && isOB(c));
 const asked = c => QUESTIONS.filter(([k, , , needs]) => applies(c, k, needs));
 let checkId = null;
-const REQUIRED = ['scale', 'occurred', 'choch', 'happened'];
-const required = c => REQUIRED.filter(k => !(CHOCH.includes(k) && isOB(c)));
-const passed = c => required(c).every(k => c?.[k] === 'yes');
+const REQUIRED = {scale: 'yes', occurred: 'yes', choch: 'yes', happened: 'yes', exceptions: 'no'};
+const required = c => Object.keys(REQUIRED).filter(k => !(CHOCH.includes(k) && isOB(c)));
+const passed = c => required(c).every(k => c?.[k] === REQUIRED[k]);
 const answers = id => Object.fromEntries(new FormData($(id)));
 function followUps(id) {
   const a = answers(id);
@@ -223,8 +223,8 @@ function followUps(id) {
 function buildQuestions(body, values) {
   body.replaceChildren();
   QUESTIONS.forEach(([key, text, choices]) => {
-    const box = el('div', '', body, REQUIRED.includes(key) ? 'q req' : 'q'); box.dataset.q = key;
-    el('span', text + (REQUIRED.includes(key) ? ' (required)' : ''), box);
+    const box = el('div', '', body, key in REQUIRED ? 'q req' : 'q'); box.dataset.q = key;
+    el('span', text + (key in REQUIRED ? ` (required: ${REQUIRED[key] === 'yes' ? 'Yes' : 'No'})` : ''), box);
     if (!choices) {
       const list = el('select', '', box), old = values?.[key] || '';
       list.name = key;
@@ -250,11 +250,11 @@ function openChecklist(t) {
 }
 function updateGate() {
   followUps('gate');
-  const a = answers('gate'), need = required(a), yes = need.filter(k => a[k] === 'yes').length;
+  const a = answers('gate'), need = required(a), ok = need.filter(k => a[k] === REQUIRED[k]).length;
   const open = !!editId || passed(a);
   $('lock').disabled = !open;
   $('lockMsg').hidden = !!editId;
-  $('lockMsg').textContent = open ? `✅ Passed: ${need.length} of ${need.length}. Enter your trade.` : `🔒 Locked: ${yes} of ${need.length} required answers are Yes.`;
+  $('lockMsg').textContent = open ? `✅ Passed: ${need.length} of ${need.length}. Enter your trade.` : `🔒 Locked: ${ok} of ${need.length} required answers are correct.`;
 }
 const closeForm = () => $('entry').hidden = true;
 function realMode() {
@@ -542,8 +542,8 @@ $('account').insertBefore(split, $('accBody')); $('account').insertBefore(fxTabs
 el('h3', '1. Checklist', left);
 const gate = el('form', '', left); gate.id = 'fxgate'; buildQuestions(gate, {});
 function followUps2() { const a = Object.fromEntries(new FormData(gate)); QUESTIONS.forEach(([k, , , needs]) => gate.querySelector(`[data-q=${k}]`).hidden = !applies(a, k, needs));
-  const need = required(a), yes = need.filter(k => a[k] === 'yes').length; lock.disabled = yes < need.length;
-  lockMsg.textContent = lock.disabled ? `🔒 Locked: ${yes} of ${need.length} required answers are Yes.` : '✅ Passed. You can place the order.'; }
+  const need = required(a), ok = need.filter(k => a[k] === REQUIRED[k]).length; lock.disabled = ok < need.length;
+  lockMsg.textContent = lock.disabled ? `🔒 Locked: ${ok} of ${need.length} required answers are correct.` : '✅ Passed. You can place the order.'; }
 gate.onchange = () => followUps2(); gate.onsubmit = e => e.preventDefault();
 const longInfo = el('div', '', root), longBtn = el('div', '', root), shortInfo = el('div', '', root), shortBtn = el('div', '', root);
 const sheet = el('div', '', $('account'), 'fx sheet'); sheet.hidden = true; $('account').insertBefore(sheet, $('accBody'));

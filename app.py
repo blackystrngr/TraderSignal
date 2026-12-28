@@ -194,7 +194,12 @@ def clean_checklist(b):
     return c
 
 
-REQUIRED = ("scale", "occurred", "choch", "happened")  # must be "yes"; OB skips the CHoCH two
+REQUIRED = {"scale": "yes", "occurred": "yes", "choch": "yes", "happened": "yes", "exceptions": "no"}
+
+
+def passed(c):
+    skip = ("choch", "happened") if c["model"] == "OB" else ()  # the OB model needs no CHoCH
+    return all(c[k] == v for k, v in REQUIRED.items() if k not in skip)
 
 
 def visible(admin):
@@ -208,9 +213,8 @@ def real_order(b):
     """Validate the new trade like any other, then place it on Binance. Returns the fields to save."""
     sent = b.get("checklist")
     checks = clean_checklist(sent if isinstance(sent, dict) else {})
-    need = REQUIRED[:2] if checks["model"] == "OB" else REQUIRED
-    if any(checks[k] != "yes" for k in need):
-        raise ValueError("Checklist not passed: a required question is not Yes")
+    if not passed(checks):
+        raise ValueError("Checklist not passed: a required question has the wrong answer")
     t = clean_trade({**b, "entry": "", "status": "OPEN"}, None)
     if t["test"] or t["type"] != "MARKET" or len(t["tps"]) > 1:
         raise ValueError("Execute needs Market entry, at most one take profit and no test tick. Untick Execute to post only")
@@ -383,9 +387,8 @@ class Handler(BaseHTTPRequestHandler):
                     if not old:  # a new trade has to pass the checklist first
                         sent = b.get("checklist")
                         checks = clean_checklist(sent if isinstance(sent, dict) else {})
-                        need = REQUIRED[:2] if checks["model"] == "OB" else REQUIRED
-                        if any(checks[k] != "yes" for k in need):
-                            raise ValueError("Checklist not passed: a required question is not Yes")
+                        if not passed(checks):
+                            raise ValueError("Checklist not passed: a required question has the wrong answer")
                     trade = clean_trade(b, old)
                     if checks:
                         trade["checklist"] = checks
@@ -406,8 +409,7 @@ class Handler(BaseHTTPRequestHandler):
                 b = self.body()
                 if b.get("action") == "order":  # same checklist rule as a signal trade
                     checks = clean_checklist(b.get("checklist") or {})
-                    need = REQUIRED[:2] if checks["model"] == "OB" else REQUIRED
-                    if any(checks[k] != "yes" for k in need):
+                    if not passed(checks):
                         raise ValueError("Pass the checklist first")
                 try:
                     futures.act(b)
