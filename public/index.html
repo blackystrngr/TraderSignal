@@ -647,8 +647,12 @@ loadAccount = async function () {
       btn(fxTabs, label, () => { fx.tab = k; show(); }, k === tab ? 'on' : ''));
   };
   show();
-  if (!s.positions.length) el('p', 'No open positions', pane, 'dim');
-  s.positions.forEach(p => {
+  const bar = el('div', '', pane, 'kv'), hide = el('label', '', bar), hb = el('input', '', hide); hb.type = 'checkbox'; hb.checked = !!fx.hide; hide.append(' Hide other symbols');
+  hb.onchange = () => { fx.hide = hb.checked; loadAccount(); };
+  if (s.positions.length) btn(bar, 'Close All', () => send({action: 'closeall'}, 'Close ALL positions at market now?'));
+  const shown = s.positions.filter(p => !fx.hide || p.symbol === coin.value.trim().toUpperCase());
+  if (!shown.length) el('p', 'No open positions', pane, 'dim');
+  shown.forEach(p => {
     const long = +p.positionAmt > 0, iso = p.marginType === 'ISOLATED', size = Math.abs(+p.notional), margin = +p.initialMargin || size / p.leverage;
     const pnl = +p.unRealizedProfit, c = el('div', '', pane, 'pos'), head = el('div', '', c, 'kv');
     const name = el('b', '', head); el('i', long ? 'B' : 'S', name, 'side').style.background = long ? '#2ebd85' : '#f6465d'; name.append(p.symbol + ' Perp');
@@ -656,9 +660,14 @@ loadAccount = async function () {
     const g = el('div', '', c, 'g3');
     const cell = (k, v, cls) => { const d = el('div', '', g, cls); el('small', k, d); el('b', v, d); };
     const way = pnl < 0 ? 'down' : 'up';
-    cell('Unrealized PnL (USDT)', n(pnl), way + ' big'); cell('', ''); cell('ROI', n(pnl / margin * 100) + '%', way + ' big');
+    cell('PNL (USDT)', n(pnl), way + ' big'); cell('', ''); cell('ROI', n(pnl / margin * 100) + '%', way + ' big');
     cell('Size (USDT)', n(size)); cell('Margin (USDT)', n(iso ? p.isolatedWallet : margin)); cell('Margin ratio', n(+p.maintMargin / (iso ? +p.isolatedWallet + pnl : +s.account.totalMarginBalance) * 100) + '%');
     cell('Entry price', px(p.entryPrice)); cell('Mark price', px(p.markPrice)); cell('Liq. price', px(p.liquidationPrice));
+    const mine = s.orders.filter(o => o.algo && o.symbol === p.symbol && (o.positionSide || 'BOTH') === p.positionSide && o.whole);
+    const list = f => mine.filter(f).map(o => px(o.price)).join(', ') || '--';
+    const lv = el('div', '', c, 'kv'); el('span', 'Position TP/SL', lv);
+    const vals = el('b', '', lv); el('b', list(o => String(o.type).startsWith('TAKE')), vals, 'up'); vals.append(' / '); el('b', list(o => String(o.type).startsWith('STOP')), vals, 'down');
+    btn(lv, '✎', () => openTpsl(p, 'position'), 'tag');
     const who = {symbol: p.symbol, positionSide: p.positionSide};
     const row = el('div', '', c, 'seg');
     btn(row, 'Leverage', () => levSheet(p.symbol, p.leverage, size));
@@ -669,16 +678,92 @@ loadAccount = async function () {
         kv(info, 'Margin now', usdt(p.isolatedWallet)); kv(info, 'Margin after', usdt(+p.isolatedWallet + (+input.value || 0))); el('small', 'Adding or removing margin does not change the position size.', info); };
       input.oninput = show; show();
     });
-    btn(row, 'TP/SL', () => openSheet(p.symbol + ' TP/SL', [['TP trigger price', ''], ['TP limit price (empty = market)', ''], ['SL trigger price', ''], ['SL limit price (empty = market)', '']],
-      (a, b, c2, d) => send({...who, action: 'tpsl', tp: a, tpLimit: b, sl: c2, slLimit: d})));
-    btn(row, 'Close', () => openSheet('Close ' + p.symbol, [['Limit price (empty = market, now)', '']], v => send({...who, action: 'close', price: v}, `Close this ${p.symbol} position ${v ? 'with a limit order at ' + v : 'at market now'}?`)));
+    btn(row, 'TP/SL', () => openTpsl(p, 'tpsl'));
+    btn(row, 'Close', () => closeSheet(p));
   });
   if (!s.orders.length) el('p', 'No open orders', ob, 'dim');
+  else btn(ob, 'Cancel all', async () => { if (!confirm('Cancel every open order?')) return;
+    for (const symbol of new Set(s.orders.map(o => o.symbol))) await api('/api/fx', 'POST', {action: 'cancelall', symbol}); toast('Done'); await loadAccount(); });
   s.orders.forEach(o => {
-    const r = el('div', '', ob, 'kv pos'); el('span', `${o.symbol} ${o.side} ${String(o.type).replaceAll('_', ' ')} @ ${px(o.price)}`, r);
+    const r = el('div', '', ob, 'kv pos'), t = String(o.type).replaceAll('_', ' ').toLowerCase();
+    const what = o.algo ? `${t}, trigger ${px(o.price)} (${o.working === 'MARK_PRICE' ? 'mark' : 'last'})${+o.limit ? ', limit ' + px(o.limit) : ''}, ${o.whole ? 'whole position' : 'amount ' + o.qty}` : `${t} @ ${px(o.price)}`;
+    el('span', `${o.symbol} ${o.side} ${what}`, r);
     btn(r, 'Cancel', () => send({action: 'cancel', symbol: o.symbol, id: o.id, algo: o.algo}));
   });
 };
+// Binance's TP/SL sheet: "TP/SL" sets a part of the position, "Position TP/SL" sets the whole position (and replaces its old level)
+async function openTpsl(p0, tab) {
+  const s = await api('/api/fx'), p = s.positions.find(x => x.symbol === p0.symbol && x.positionSide === p0.positionSide) || p0;
+  const d = +p.positionAmt > 0 ? 1 : -1, entry = +p.entryPrice, all = Math.abs(+p.positionAmt), size = Math.abs(+p.notional), margin = +p.initialMargin || size / p.leverage;
+  let pct = 100; const sides = {};
+  sheet.replaceChildren(); sheet.hidden = false; el('h3', 'TP/SL', sheet);
+  kv(sheet, 'Symbol', `${p.symbol} ${d > 0 ? 'Long' : 'Short'} ${p.leverage}x`); kv(sheet, 'Entry price', px(p.entryPrice)); kv(sheet, 'Mark price', px(p.markPrice)); kv(sheet, 'Est. liq. price', px(p.liquidationPrice));
+  const tabs = el('div', '', sheet, 'fx tabs'), body = el('div', '', sheet);
+  [['tpsl', 'TP/SL'], ['position', 'Position TP/SL']].forEach(([k, label]) => btn(tabs, label, () => { sheet.hidden = true; return openTpsl(p, k); }, k === tab ? 'on' : ''));
+  const qty = () => all * (tab === 'tpsl' ? pct : 100) / 100, mg = () => margin * (tab === 'tpsl' ? pct : 100) / 100;
+  const text = (v, cls) => { const b = document.createElement('b'); b.textContent = v; if (cls) b.className = cls; return b; };
+  function block(kind) {
+    const tp = kind === 'tp', old = s.orders.find(o => o.algo && o.symbol === p.symbol && (o.positionSide || 'BOTH') === p.positionSide && o.whole && String(o.type).startsWith(tp ? 'TAKE' : 'STOP'));
+    const box = el('div', '', body), head = el('div', '', box, 'kv'), side = sides[kind] = {};
+    el('b', tp ? 'Take Profit' : 'Stop Loss', head); const ctl = el('div', '', head, 'seg');
+    side.work = el('select', '', ctl); [['LAST', 'Last'], ['MARK', 'Mark']].forEach(([v, t]) => el('option', t, side.work).value = v);
+    if (tab === 'tpsl') { const l = el('label', '', ctl); side.lim = el('input', '', l); side.lim.type = 'checkbox'; l.append(' Limit order'); }
+    else if (old) btn(ctl, 'Cancel', () => send({action: 'cancel', symbol: p.symbol, id: old.id, algo: true}).then(() => sheet.hidden = true), 'tag');
+    const row = el('div', '', box, 'seg'); side.price = field(row, tp ? 'TP trigger price' : 'SL trigger price');
+    const pbox = el('div', '', row, 'box'); side.pnl = field(pbox, 'PnL'); side.unit = el('select', '', pbox); ['USDT', 'ROI %'].forEach(u => el('option', u, side.unit).value = u);
+    side.limit = field(box, 'Limit price'); side.say = el('small', '', box);
+    if (old) { side.price.value = px(old.price); side.work.value = old.working === 'MARK_PRICE' ? 'MARK' : 'LAST'; }
+    const money = v => { const u = side.unit.value === 'USDT' ? v : v / mg() * 100; return String(+u.toFixed(2)); };
+    const refresh = () => {
+      const v = +side.price.value, limit = side.lim?.checked; side.limit.hidden = !limit; side.say.replaceChildren(); side.bad = false;
+      if (!v) return;
+      const est = (v - entry) * qty() * d; side.pnl.value = money(est);
+      const wrong = tp ? (v - +p.markPrice) * d <= 0 : (+p.markPrice - v) * d <= 0;
+      if (wrong) { side.say.append(text(tp ? 'Take profit must be beyond the mark price.' : 'Stop loss must be on the losing side of the mark price.', 'down')); side.bad = true; return; }
+      side.say.append(`When ${side.work.value === 'MARK' ? 'Mark' : 'Last'} Price reaches ${px(v)}, it will trigger ${tp ? 'Take Profit' : 'Stop'} ${limit ? 'Limit' : 'Market'} order to close ${tab === 'tpsl' ? 'part of the' : 'this'} position. Estimated PNL will be `, text((est >= 0 ? '+' : '') + n(est) + ' USDT', est >= 0 ? 'up' : 'down'), '.');
+    };
+    side.price.oninput = refresh; side.work.onchange = side.lim ? (side.lim.onchange = refresh) : refresh;
+    side.pnl.oninput = () => { const x = +side.pnl.value; if (!x && x !== 0) return; const usdt = side.unit.value === 'USDT' ? x : x / 100 * mg(); side.price.value = px(entry + d * usdt / qty()); refresh(); };
+    side.unit.onchange = refresh; refresh(); side.refresh = refresh;
+  }
+  block('tp'); block('sl');
+  if (tab === 'tpsl') {
+    el('small', 'Amount', body); const bar = el('input', '', body), say = el('div', '', body, 'size'), marks = el('div', '', body, 'marks');
+    bar.type = 'range'; bar.min = 1; bar.max = 100; bar.value = 100; ['0%', '25%', '50%', '75%', '100%'].forEach(m => el('span', m, marks));
+    const show = () => { say.replaceChildren(text(`${pct}% (≈${n(size * pct / 100)})`), ' USDT'); bar.style.background = `linear-gradient(90deg,#f0b90b ${pct}%,var(--f) ${pct}%)`; sides.tp.refresh(); sides.sl.refresh(); };
+    bar.oninput = () => { pct = +bar.value; show(); }; show();
+  }
+  el('small', 'Prices are rounded to the coin tick. A TP or SL that would trigger right away is refused by Binance.', body);
+  const row = el('div', '', body, 'seg');
+  btn(row, 'Confirm', async () => {
+    const data = {action: 'tpsl', symbol: p.symbol, positionSide: p.positionSide, partial: tab === 'tpsl' || undefined, pct};
+    for (const k of ['tp', 'sl']) { const x = sides[k]; if (+x.price.value) { if (x.bad) throw new Error('Check the ' + (k === 'tp' ? 'take profit' : 'stop loss') + ' price'); data[k] = x.price.value; data[k + 'Working'] = x.work.value; if (x.lim?.checked) { if (!+x.limit.value) throw new Error('Enter the limit price'); data[k + 'Limit'] = x.limit.value; } } }
+    if (!data.tp && !data.sl) throw new Error('Enter a take profit or a stop loss');
+    await send(data); sheet.hidden = true;
+  }, 'primary'); btn(row, 'Cancel', () => sheet.hidden = true);
+  sheet.scrollIntoView();
+}
+function closeSheet(p) {
+  const d = +p.positionAmt > 0 ? 1 : -1, all = Math.abs(+p.positionAmt), base = p.symbol.replace(/USDT$/, ''); let pct = 100, kind = 'MARKET';
+  sheet.replaceChildren(); sheet.hidden = false; el('h3', `Close ${d > 0 ? 'Long' : 'Short'} ${p.symbol}`, sheet);
+  const seg = el('div', '', sheet, 'seg'), lim = field(sheet, 'Limit price'), bar = el('input', '', sheet), marks = el('div', '', sheet, 'marks'), say = el('div', '', sheet);
+  bar.type = 'range'; bar.min = 1; bar.max = 100; bar.value = 100; ['0%', '25%', '50%', '75%', '100%'].forEach(m => el('span', m, marks)); lim.value = px(p.markPrice);
+  const tabs = [['MARKET', 'Market'], ['LIMIT', 'Limit']].map(([k, t]) => btn(seg, t, () => { kind = k; show(); }));
+  const show = () => {
+    tabs.forEach((b, i) => b.classList.toggle('on', ['MARKET', 'LIMIT'][i] === kind)); lim.hidden = kind !== 'LIMIT';
+    const q = all * pct / 100, at = kind === 'LIMIT' && +lim.value ? +lim.value : +p.markPrice, est = (at - +p.entryPrice) * q * d;
+    bar.style.background = `linear-gradient(90deg,#f0b90b ${pct}%,var(--f) ${pct}%)`; say.replaceChildren();
+    kv(say, 'Amount', `${pct}% (≈${+q.toPrecision(6)} ${base})`); kv(say, kind === 'MARKET' ? 'Estimated PNL at mark price' : 'Estimated PNL at your price', (est >= 0 ? '+' : '') + n(est) + ' USDT');
+  };
+  bar.oninput = () => { pct = +bar.value; show(); }; lim.oninput = show; show();
+  const row = el('div', '', sheet, 'seg');
+  btn(row, 'Confirm', async () => {
+    if (kind === 'LIMIT' && !+lim.value) throw new Error('Enter the limit price');
+    await send({symbol: p.symbol, positionSide: p.positionSide, action: 'close', price: kind === 'LIMIT' ? lim.value : '', pct},
+      `Close ${pct}% of ${p.symbol} ${kind === 'LIMIT' ? 'with a limit order at ' + lim.value : 'at market now'}?`); sheet.hidden = true;
+  }, 'primary'); btn(row, 'Cancel', () => sheet.hidden = true);
+  sheet.scrollIntoView();
+}
 </script>
 </body>
 </html>

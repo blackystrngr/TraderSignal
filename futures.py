@@ -48,7 +48,9 @@ def state():
     orders = [{"symbol": o["symbol"], "id": o["orderId"], "algo": False, "side": o["side"],
                "type": o["type"], "price": o["price"]} for o in c("GET", "/fapi/v1/openOrders")]
     orders += [{"symbol": o["symbol"], "id": o["algoId"], "algo": True, "side": o["side"],
-                "type": o.get("orderType"), "price": o.get("triggerPrice")}
+                "type": o.get("orderType"), "price": o.get("triggerPrice"), "limit": o.get("price"),
+                "positionSide": o.get("positionSide", "BOTH"), "qty": o.get("quantity"),
+                "whole": str(o.get("closePosition")).lower() == "true", "working": o.get("workingType")}
                for o in c("GET", "/fapi/v1/openAlgoOrders")]
     positions = [{**p, **{k: cfg.get(p["symbol"], {}).get(k) for k in ("leverage", "marginType")}}
                  for p in c("GET", "/fapi/v3/positionRisk") if Decimal(p["positionAmt"]) != 0]
@@ -71,26 +73,55 @@ def exit_order(p, kind, **extra):
     return extra
 
 
-def trigger(p, what, value, limit):
-    """what is 'tp' or 'sl'. With a limit price it is a limit order, otherwise market."""
+def levels_of(p, what):
+    """Whole-position TP or SL orders already set on this position."""
     kind = "TAKE_PROFIT" if what == "tp" else "STOP"
+    return [o for o in c("GET", "/fapi/v1/openAlgoOrders", symbol=p["symbol"])
+            if str(o.get("orderType")).startswith(kind) and str(o.get("closePosition")).lower() == "true"
+            and o.get("positionSide", "BOTH") == p["positionSide"]]
+
+
+def trigger(p, what, value, limit, qty=None, mark=False):
+    """what is 'tp' or 'sl'. A limit price makes it a limit order. qty (a part of the position) or none (all of it)."""
+    kind = "TAKE_PROFIT" if what == "tp" else "STOP"
+    old = levels_of(p, what) if not qty else []
     args = {"algoType": "CONDITIONAL", "triggerPrice": price_of(p["symbol"], value),
-            "workingType": "CONTRACT_PRICE"}
+            "workingType": "MARK_PRICE" if mark else "CONTRACT_PRICE"}
     if limit:
         args.update(price=price_of(p["symbol"], limit), timeInForce="GTC",
-                    quantity=f"{abs(Decimal(p['positionAmt'])):f}")
+                    quantity=qty or f"{abs(Decimal(p['positionAmt'])):f}")
     else:
         kind += "_MARKET"
-        args["closePosition"] = "true"
+        if qty:
+            args["quantity"] = qty
+        else:
+            args["closePosition"] = "true"
     c("POST", "/fapi/v1/algoOrder", **exit_order(p, kind, **args))
+    for o in old:  # the new one is in place, so removing the old one can't leave the position bare
+        c("DELETE", "/fapi/v1/algoOrder", algoId=int(o["algoId"]))
 
 
-def close(p, limit=None):
-    kind, extra = "MARKET", {"quantity": f"{abs(Decimal(p['positionAmt'])):f}"}
+def part(p, pct):
+    """Quantity for pct percent of the position, on this coin's lot step."""
+    r = rules(p["symbol"])
+    q = fit(abs(Decimal(p["positionAmt"])) * Decimal(str(pct)) / 100, r["LOT_SIZE"]["stepSize"], ROUND_DOWN)
+    if q <= 0:
+        raise ValueError("That part is below the smallest size Binance allows")
+    return f"{q:f}"
+
+
+def close(p, limit=None, pct=100):
+    kind, extra = "MARKET", {"quantity": part(p, pct) if float(pct) < 100 else f"{abs(Decimal(p['positionAmt'])):f}"}
     if limit:
         kind = "LIMIT"
         extra.update(price=price_of(p["symbol"], limit), timeInForce="GTC")
     c("POST", "/fapi/v1/order", **exit_order(p, kind, **extra))
+    if not limit and float(pct) >= 100:
+        try:  # a closed position must not leave TP/SL orders behind
+            if not any(Decimal(x["positionAmt"]) != 0 for x in c("GET", "/fapi/v3/positionRisk", symbol=p["symbol"])):
+                c("DELETE", "/fapi/v1/algoOpenOrders", symbol=p["symbol"])
+        except ValueError:
+            pass
 
 
 def order(b):
@@ -146,19 +177,27 @@ def act(b):
             c("POST", "/fapi/v1/marginType", symbol=symbol, marginType=b["value"])
         elif a == "mode":
             c("POST", "/fapi/v1/positionSide/dual", dualSidePosition="true" if b["value"] else "false")
+        elif a == "closeall":
+            for p in c("GET", "/fapi/v3/positionRisk"):
+                if Decimal(p["positionAmt"]) != 0:
+                    close(p)
+        elif a == "cancelall":
+            c("DELETE", "/fapi/v1/allOpenOrders", symbol=symbol)
+            c("DELETE", "/fapi/v1/algoOpenOrders", symbol=symbol)
         elif a == "cancel":
             if b.get("algo"):
-                c("DELETE", "/fapi/v1/algoOrder", algoid=int(b["id"]))
+                c("DELETE", "/fapi/v1/algoOrder", algoId=int(b["id"]))
             else:
                 c("DELETE", "/fapi/v1/order", symbol=symbol, orderId=int(b["id"]))
         else:
             p = find(symbol, b.get("positionSide"))
             if a == "close":
-                close(p, b.get("price"))
+                close(p, b.get("price"), b.get("pct") or 100)
             elif a == "tpsl":
-                for k in ("tp", "sl"):
+                qty = part(p, b.get("pct") or 100) if b.get("partial") else None  # a part stacks; the whole replaces
+                for k in ("sl", "tp"):  # the stop first, so the position is protected sooner
                     if b.get(k):
-                        trigger(p, k, b[k], b.get(k + "Limit"))
+                        trigger(p, k, b[k], b.get(k + "Limit"), qty, b.get(k + "Working") == "MARK")
             elif a == "margin":
                 value = float(b["value"])
                 c("POST", "/fapi/v1/positionMargin", symbol=symbol, positionSide=p["positionSide"],

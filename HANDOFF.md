@@ -74,6 +74,16 @@ Long-polls getUpdates with the same token as the channel. Owner = TELEGRAM_ADMIN
 Approved IDs are in bot_users.json (mode 600). Access is checked on every message and button; groups are ignored.
 Read-only views of Active, Ended and Performance; no trade editing through the bot. No push messages to users.
 
+## Binance-style positions (futures.py + the account pane in index.html)
+- Position card follows the Binance app: PNL and ROI, size, margin, margin ratio, entry, mark, liq price, "Position TP/SL" with a pencil, then Leverage / Margin / TP/SL / Close.
+- TP/SL sheet has two tabs. "TP/SL" sets a part of the position (amount slider, optional limit order, stacks with other partial levels).
+  "Position TP/SL" sets the whole position and replaces its old level: the new order is placed first, then the old one is cancelled.
+  Each side picks Last or Mark price, and price and PnL (USDT or ROI %) convert both ways. Binance rejects levels that would trigger at once.
+- Close sheet: Market or Limit, 1 to 100 percent. A full market close also removes leftover TP/SL orders. Close All and Cancel all are in the pane.
+- Actions in futures.act: tpsl {tp, sl, tpLimit, slLimit, tpWorking, slWorking, partial, pct}, close {price, pct}, closeall, cancelall (per symbol), cancel.
+- Cancel of a conditional order now sends algoId (Binance docs name). It was algoid before. Test Cancel on the demo account.
+- Not built: Realized PNL row (needs income history), Bots tab, sorting, live websocket prices (the pane polls every 5 s), trade history (not wanted).
+
 ## Rules
 Never expose settings.json or backup files.
 Never commit passwords or the bot token. Keep admin checks on the server. Render user text with textContent / html.escape.
