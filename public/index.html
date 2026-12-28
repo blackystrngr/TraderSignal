@@ -77,8 +77,8 @@ document.documentElement.dataset.theme = saved || (matchMedia('(prefers-color-sc
       <select name="type"><option value="MARKET">Market entry</option><option value="LIMIT">Limit entry</option></select>
       <input name="entry" type="number" step="any" min="0" placeholder="Limit price">
       <input name="leverage" type="number" min="1" max="150" step="1" placeholder="Leverage (1 to 150)" required>
-      <input name="tps" placeholder="Take profits: 70000, 72000" required>
-      <input name="sl" type="number" step="any" min="0" placeholder="Stop loss" required>
+      <input name="tps" placeholder="Take profits: 70000, 72000">
+      <input name="sl" type="number" step="any" min="0" placeholder="Stop loss">
       <select name="status"><option>OPEN</option><option>CLOSED</option><option>CANCELLED</option></select>
       <input name="exit" type="number" step="any" min="0" placeholder="Exit price if closing (blank: current)">
       <input name="note" maxlength="300" placeholder="Note (optional)">
@@ -164,7 +164,7 @@ async function copy(v) {
 function showLogin() { $('app').hidden = true; $('login').hidden = false; last = ''; state = {trades: [], favorites: []}; $('list').replaceChildren(); }
 
 function ladder(card, t) {
-  const points = [[t.sl, 'var(--down)'], ...t.tps.map(p => [p, 'var(--up)'])];
+  const points = [...(t.sl ? [[t.sl, 'var(--down)']] : []), ...t.tps.map(p => [p, 'var(--up)'])];
   if (t.entry) points.push([t.entry, 'var(--gold)']);
   const all = points.map(p => +p[0]), min = Math.min(...all), span = Math.max(...all) - min || 1;
   const bar = el('div', '', card, 'ladder');
@@ -323,7 +323,7 @@ function render() {
     ladder(c, t);
     if (t.entry) price(c, 'Entry', t.entry); else el('p', 'Entry at market price', c);
     t.tps.forEach((p, i) => price(c, (t.tps.length > 1 ? 'Take profit ' + (i + 1) : 'Take profit') + (t.hit?.includes(p) ? ' ✅ hit' : ''), p));
-    price(c, 'Stop loss', t.sl);
+    if (t.sl) price(c, 'Stop loss', t.sl);
     if (t.note) el('p', t.note, c);
     el('p', new Date(t.createdAt).toLocaleString() + (t.updatedAt ? ' (edited)' : ''), c, 'dim');
     if (!state.admin) return;
@@ -579,8 +579,7 @@ el('h3', '2. Trade entry', root); const lockMsg = el('div', '', root, 'lock'); r
 btn(longBtn, 'Open Long', () => place('LONG'), 'long'); btn(shortBtn, 'Open Short', () => place('SHORT'), 'short');
 async function place(side) {
   const symbol = coin.value.trim().toUpperCase(), test = testBox.checked, execute = exBox.checked && !test, tg = tgBox.checked && !test;
-  const tps = tpsl.checked ? tp.value.trim() : '', stop = tpsl.checked ? sl.value : '', record = !!(tps && stop);
-  if ((tg || !execute) && !record) throw new Error('Add take profit and stop loss to post this trade');
+  const tps = tpsl.checked ? tp.value.trim() : '', stop = tpsl.checked ? sl.value : '', record = !(execute && !tg && types.value === 'LIMIT');
   if (execute && !fx.info) throw new Error('Binance is not connected. Untick Execute to post only');
   if (execute && !(+cost.value > 0)) throw new Error('Enter the amount');
   const leverage = fx.info?.leverage || prompt('Leverage (1 to 150)'); if (!leverage) return;

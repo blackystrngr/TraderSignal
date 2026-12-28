@@ -35,6 +35,8 @@ def rr(t):
     if not t.get("entry"):
         return None
     entry = float(t["entry"])
+    if not t["sl"]:
+        return []
     risk = (entry - float(t["sl"])) * (1 if t["side"] == "LONG" else -1)
     if risk <= 0:
         return None
@@ -47,6 +49,8 @@ def stats(t):
         return None
     d = 1 if t["side"] == "LONG" else -1
     entry = float(t["entry"])
+    if not t["tps"] or not (t.get("sl0") or t["sl"]):
+        return None
     risk = (entry - float(t.get("sl0") or t["sl"])) * d
     if risk <= 0:
         return None
@@ -58,7 +62,7 @@ def check_hits(t, price):
     """Marks TP/SL hits, closes on SL or the last TP. Returns alert texts."""
     d = 1 if t["side"] == "LONG" else -1
     alerts, exit_price = [], None
-    if (price - float(t["sl"])) * d <= 0:
+    if t["sl"] and (price - float(t["sl"])) * d <= 0:
         exit_price = t["sl"]
         alerts.append(f"🛑 {t['symbol']} stop loss hit at {t['sl']}")
     else:
@@ -67,7 +71,7 @@ def check_hits(t, price):
             if tp not in hit and (price - float(tp)) * d >= 0:
                 hit.append(tp)
                 alerts.append(f"🎯 {t['symbol']} TP{i + 1} hit at {tp}")
-        if all(tp in hit for tp in t["tps"]):
+        if t["tps"] and all(tp in hit for tp in t["tps"]):
             exit_price = max(t["tps"], key=lambda x: float(x) * d)
     if exit_price:
         t.update(status="CLOSED", exit=exit_price, closedAt=int(time.time() * 1000))

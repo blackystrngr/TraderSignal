@@ -21,7 +21,8 @@ def message(t):
         label = f"TP{i}" if len(t["tps"]) > 1 else "TP"
         mark = " ✅" if p in t.get("hit", []) else ""
         lines.append(f"💰 {label}: <code>{e(p)}</code>{mark}")
-    lines.append(f"🛑 SL: <code>{e(t['sl'])}</code>")
+    if t["sl"]:
+        lines.append(f"🛑 SL: <code>{e(t['sl'])}</code>")
     lines.append(f"⚙️ Leverage: {t.get('leverage', 1)}x")
     ratios = prices.rr(t)
     if ratios:

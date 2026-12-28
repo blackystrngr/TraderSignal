@@ -1,5 +1,7 @@
 """Manual Binance-style ticket and position controls. Uses trader.call for every request."""
+import threading, time
 from decimal import Decimal, ROUND_DOWN, ROUND_HALF_UP
+import telegram
 import trader
 from trader import fit
 
@@ -159,3 +161,67 @@ def act(b):
                   amount=abs(value), type=1 if value > 0 else 2)
             else:
                 raise ValueError("Unknown action")
+
+
+def sync_levels(db, lock, save):
+    """Copy TP/SL from open Binance positions to website trades and their Telegram messages."""
+    with lock:  # executed trades, plus any open trade still missing a TP or SL
+        trades = [t for t in db["trades"] if t["status"] == "OPEN" and not t.get("test")
+                  and not t.get("link", {}).get("done")
+                  and (t.get("link") or not t["tps"] or not t["sl"])]
+    if not trades:
+        return
+    held = {(p["symbol"], "LONG" if Decimal(p["positionAmt"]) > 0 else "SHORT")
+            for p in c("GET", "/fapi/v3/positionRisk") if Decimal(p["positionAmt"]) != 0}
+    orders = c("GET", "/fapi/v1/openAlgoOrders")
+    seen = set()
+    for t in trades:  # newest first: one trade per position
+        key = (t["symbol"], t["side"])
+        linked = t.get("link")
+        if key in seen or (linked and linked["live"] != trader.LIVE):
+            continue
+        seen.add(key)
+        if key not in held:
+            if linked:  # position closed: a later one must not overwrite this trade
+                with lock:
+                    t["link"] = {"done": True}
+                    save()
+            continue
+        d = 1 if t["side"] == "LONG" else -1
+
+        def levels(kind):
+            found = [Decimal(o["triggerPrice"]) for o in orders
+                     if o["symbol"] == t["symbol"] and o["side"] == ("SELL" if d == 1 else "BUY")
+                     and o.get("positionSide", "BOTH") in ("BOTH", t["side"])
+                     and str(o.get("orderType")).startswith(kind)]
+            return [f"{x.normalize():f}" for x in sorted(found, key=lambda x: x * d)]
+        tps, stops = levels("TAKE_PROFIT"), levels("STOP")
+        sl = stops[-1] if stops else ""  # the stop that would trigger first
+        if not linked:
+            if not (tps or sl):
+                continue
+            tps, sl = tps or t["tps"], sl or t["sl"]
+        if [float(x) for x in tps] == [float(x) for x in t["tps"]] and float(sl or 0) == float(t["sl"] or 0):
+            continue
+        with lock:
+            if t not in db["trades"] or t["status"] != "OPEN":
+                continue
+            t.update(tps=tps, sl=sl, sl0=t.get("sl0") or sl, link={"live": trader.LIVE},
+                     hit=[x for x in t.get("hit", []) if x in tps], updatedAt=int(time.time() * 1000))
+            save()
+        telegram.publish(t["id"], new=False)
+        telegram.alert(t, f"✏️ {t['symbol']} updated. TP: {', '.join(tps) or 'none'}, SL: {sl or 'none'}")
+
+
+def start(db, lock, save):
+    def work():
+        while True:
+            time.sleep(10)
+            try:
+                if trader.KEY and trader.SECRET:
+                    with trader.busy:
+                        sync_levels(db, lock, save)
+            except Exception as e:
+                print("TP/SL sync failed:", e)
+
+    threading.Thread(target=work, daemon=True).start()

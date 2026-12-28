@@ -125,7 +125,7 @@ def clean_trade(b, old):
     kind = "LIMIT" if b.get("type") == "LIMIT" else "MARKET"
     tps = [t.strip() for t in str(b.get("tps", "")).split(",") if t.strip()]
     sl = str(b.get("sl", "")).strip()
-    if not tps or not all(map(number, tps)) or not number(sl):
+    if not all(map(number, tps)) or (sl and not number(sl)):
         raise ValueError("Enter valid TP and SL prices")
     entry = str(b.get("entry", "")).strip()
     # a price left over from another coin doesn't count
@@ -147,7 +147,7 @@ def clean_trade(b, old):
         if any((number(t) - ref) * d <= 0 for t in tps):
             raise ValueError(f"TP is on the wrong side of entry for a {side}")
         # on edit, allow SL at break-even or in profit
-        if not old and (ref - number(sl)) * d <= 0:
+        if sl and not old and (ref - number(sl)) * d <= 0:
             raise ValueError(f"SL is on the wrong side of entry for a {side}")
     status = b.get("status") if b.get("status") in ("OPEN", "CLOSED", "CANCELLED") else "OPEN"
     try:
@@ -212,14 +212,15 @@ def real_order(b):
     if any(checks[k] != "yes" for k in need):
         raise ValueError("Checklist not passed: a required question is not Yes")
     t = clean_trade({**b, "entry": "", "status": "OPEN"}, None)
-    if t["test"] or t["type"] != "MARKET" or len(t["tps"]) != 1:
-        raise ValueError("Execute needs Market entry, one take profit and no test tick. Untick Execute to post only")
+    if t["test"] or t["type"] != "MARKET" or len(t["tps"]) > 1:
+        raise ValueError("Execute needs Market entry, at most one take profit and no test tick. Untick Execute to post only")
     futures.act({"action": "order", "symbol": t["symbol"], "side": t["side"], "margin": b.get("margin"),
-                 "tp": t["tps"][0], "sl": t["sl"]})
+                 "tp": t["tps"][0] if t["tps"] else "", "sl": t["sl"]})
+    linked = {"link": {"live": trader.LIVE}}  # keep its TP/SL in step with the position
     try:  # record the real fill price
-        return {"entry": futures.find(t["symbol"], t["side"] if futures.hedge() else "BOTH")["entryPrice"]}
+        return {"entry": futures.find(t["symbol"], t["side"] if futures.hedge() else "BOTH")["entryPrice"], **linked}
     except ValueError:
-        return {}
+        return linked
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -503,5 +504,6 @@ telegram.start(db, lock, save)
 prices.start(db, lock, save)
 bot.start(db, lock)
 trader.start(db, lock, save)
+futures.start(db, lock, save)
 print(f"Running on port {PORT}")
 Server(("0.0.0.0", PORT), Handler).serve_forever()
