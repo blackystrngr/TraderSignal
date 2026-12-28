@@ -596,15 +596,20 @@ async function place(side) {
     toast('Done'); await load(); await loadTicket().catch(() => {}); await loadAccount();
   } finally { followUps2(); }
 }
+// Binance's published USDⓈ-M formula, with the tier (rate and maintenance amount) for this size
+function liqPrice(wallet, qty, entry, d, brackets) {
+  const size = qty * entry, b = brackets.find(x => size < +x.notionalCap) || brackets[brackets.length - 1];
+  return (wallet + +(b.cum || 0) - d * qty * entry) / (qty * +b.maintMarginRatio - d * qty);
+}
 function estimate() {
   const i = fx.info; if (!i) return;
   slider.style.background = `linear-gradient(90deg,#f0b90b ${slider.value}%,var(--f) ${slider.value}%)`;
   limit.hidden = types.value !== 'LIMIT'; tpBox.hidden = !tpsl.checked;
-  const p = +(types.value === 'LIMIT' && limit.value ? limit.value : i.mark), m = +cost.value || 0, q = m * i.leverage / p, r = +i.mmr;
+  const p = +(types.value === 'LIMIT' && limit.value ? limit.value : i.mark), m = +cost.value || 0, q = m * i.leverage / p;
   avbl.replaceChildren(); kv(avbl, 'Available', n(i.available) + ' USDT'); kv(avbl, 'Mark price', px(i.mark));
   [[longInfo, 1], [shortInfo, -1]].forEach(([box, d]) => {
-    const liq = !q ? 0 : i.marginType === 'ISOLATED' ? p * (1 - d / i.leverage) / (1 - d * r) : (p * q - d * +i.available) / (q * (1 - d * r));
-    box.replaceChildren(); kv(box, 'Liq. Price', liq > 0 ? px(liq) : '--');
+    const liq = !q ? 0 : liqPrice(i.marginType === 'ISOLATED' ? m : +i.cross, q, p, d, i.brackets);
+    box.replaceChildren(); kv(box, 'Liq. Price (est.)', liq > 0 ? px(liq) : '--');
     kv(box, 'Max Open', n(Math.min(Math.min(+i.available, i.max_margin) * i.leverage, capAt(i, i.leverage))) + ' USDT'); kv(box, 'Cost', n(m) + ' USDT');
     const b = (d > 0 ? longBtn : shortBtn).firstChild; b.textContent = (exBox.checked && !testBox.checked ? 'Open ' : 'Post ') + (d > 0 ? 'Long' : 'Short'); el('small', `≈ ${n(m * i.leverage, 5)} USDT`, b);
     if (m * i.leverage > capAt(i, i.leverage)) el('p', `Binance limit at ${i.leverage}x is ${usdt(capAt(i, i.leverage))}`, box, 'down');

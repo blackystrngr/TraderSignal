@@ -32,10 +32,14 @@ def ticket(symbol):
     cfg = c("GET", "/fapi/v1/symbolConfig", symbol=symbol)[0]
     brackets = c("GET", "/fapi/v1/leverageBracket", symbol=symbol)[0]["brackets"]
     br = brackets[0]
+    a = c("GET", "/fapi/v3/account")
     return {"mark": c("GET", "/fapi/v1/premiumIndex", False, symbol=symbol)["markPrice"],
             "leverage": int(cfg["leverage"]), "marginType": cfg["marginType"], "hedge": hedge(),
             "mmr": br["maintMarginRatio"], "brackets": brackets, "max_leverage": br["initialLeverage"],
-            "available": c("GET", "/fapi/v3/account")["availableBalance"], "max_margin": trader.MAX_MARGIN}
+            "available": a["availableBalance"],
+            # cross wallet, less other positions' maintenance margin, plus their PnL
+            "cross": str(Decimal(a.get("totalCrossWalletBalance", a["availableBalance"]))
+                         - Decimal(a.get("totalMaintMargin", "0")) + Decimal(a.get("totalCrossUnPnl", "0"))), "max_margin": trader.MAX_MARGIN}
 
 
 def state():
