@@ -8,6 +8,7 @@ from urllib.request import urlopen
 import activity
 import bot
 import trader
+import futures
 import prices
 import telegram
 
@@ -260,6 +261,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(200, trader.account())
             except ValueError as e:
                 self.send(400, {"error": str(e)})
+        elif path == "/api/fx" and self.admin():
+            try:
+                symbol = self.path.partition("symbol=")[2].upper()
+                self.send(200, futures.ticket(symbol) if symbol else futures.state())
+            except (ValueError, IndexError, KeyError) as e:
+                self.send(400, {"error": str(e) or "Unknown coin"})
         elif not self.role():
             self.send(401, {"error": "Login required"})
         elif path == "/api/state":
@@ -392,6 +399,17 @@ class Handler(BaseHTTPRequestHandler):
                     telegram.publish(old["id"])
                 if extra:
                     return self.send(200, {"warning": extra["real"]["warning"]})
+            elif path == "/api/fx":
+                b = self.body()
+                if b.get("action") == "order":  # same checklist rule as a signal trade
+                    checks = clean_checklist(b.get("checklist") or {})
+                    need = REQUIRED[:2] if checks["model"] == "OB" else REQUIRED
+                    if any(checks[k] != "yes" for k in need):
+                        raise ValueError("Pass the checklist first")
+                try:
+                    futures.act(b)
+                except (KeyError, TypeError):
+                    raise ValueError("Missing or invalid value")
             elif path == "/api/real/close":
                 key = self.body().get("id")
                 t = next((t for t in db["trades"] if t["id"] == key and t.get("real", {}).get("open")), None)
