@@ -213,9 +213,13 @@ def real_order(b):
         raise ValueError("Checklist not passed: a required question is not Yes")
     t = clean_trade({**b, "entry": "", "status": "OPEN"}, None)
     if t["test"] or t["type"] != "MARKET" or len(t["tps"]) != 1:
-        raise ValueError("Real trades need: not a test, Market entry and exactly one take profit")
-    real = trader.open_trade(t["symbol"], t["side"], b.get("margin"), t["leverage"], t["tps"][0], t["sl"])
-    return {"real": real, "entry": real["entry"]}
+        raise ValueError("Execute needs Market entry, one take profit and no test tick. Untick Execute to post only")
+    futures.act({"action": "order", "symbol": t["symbol"], "side": t["side"], "margin": b.get("margin"),
+                 "tp": t["tps"][0], "sl": t["sl"]})
+    try:  # record the real fill price
+        return {"entry": futures.find(t["symbol"], t["side"] if futures.hedge() else "BOTH")["entryPrice"]}
+    except ValueError:
+        return {}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -397,8 +401,6 @@ class Handler(BaseHTTPRequestHandler):
                         db["trades"].insert(0, old)
                     save()
                     telegram.publish(old["id"])
-                if extra:
-                    return self.send(200, {"warning": extra["real"]["warning"]})
             elif path == "/api/fx":
                 b = self.body()
                 if b.get("action") == "order":  # same checklist rule as a signal trade

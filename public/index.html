@@ -58,7 +58,7 @@ document.documentElement.dataset.theme = saved || (matchMedia('(prefers-color-sc
   <button class="primary">Log in</button>
 </form>
 <div id="app" hidden>
-  <header><h1>Signal desk</h1><div class="row"><button id="newBtn" class="primary">New trade</button><button id="accBtn">Binance account</button><button id="actBtn">Activity</button><button id="setBtn">Settings</button><button id="themeBtn"></button><button id="out">Log out</button></div></header>
+  <header><h1>Signal desk</h1><div class="row"><button id="accBtn" class="primary">Trade</button><button id="actBtn">Activity</button><button id="setBtn">Settings</button><button id="themeBtn"></button><button id="out">Log out</button></div></header>
   <div id="entry" class="split" hidden>
   <form id="gate" class="panel">
     <h3>1. Checklist</h3>
@@ -294,7 +294,7 @@ function render() {
     if (k === 'stats') return;
     b.textContent = `${k === 'active' ? 'Active' : 'Ended'} (${groups[k].length})`;
   });
-  $('accBtn').hidden = $('newBtn').hidden = $('setBtn').hidden = $('actBtn').hidden = !state.admin;
+  $('accBtn').hidden = $('setBtn').hidden = $('actBtn').hidden = !state.admin;
   if (!state.admin) $('account').hidden = true;
   if (!state.admin) $('settings').hidden = $('activity').hidden = true;
   if (!state.admin) closeForm();
@@ -451,7 +451,6 @@ $('checkForm').onsubmit = run(async () => {
   await api('/api/checklist', 'POST', {...answers('checkForm'), id: checkId});
   $('checkForm').hidden = true; await load(); toast('Checklist saved');
 });
-$('newBtn').onclick = () => openForm();
 f.execute.onchange = realMode;
 $('accBtn').onclick = run(async () => { $('account').hidden = !$('account').hidden; if (!$('account').hidden) await loadAccount(); });
 $('cancel').onclick = closeForm;
@@ -534,14 +533,36 @@ function followUps2() { const a = Object.fromEntries(new FormData(gate)); QUESTI
 gate.onchange = () => followUps2(); gate.onsubmit = e => e.preventDefault();
 const longInfo = el('div', '', root), longBtn = el('div', '', root), shortInfo = el('div', '', root), shortBtn = el('div', '', root);
 const sheet = el('div', '', $('account'), 'fx sheet'); sheet.hidden = true; $('account').insertBefore(sheet, $('accBody'));
+tpsl.checked = true; tp.type = 'text'; tp.inputMode = 'decimal';
+const opts = el('div', '', root);
+const option = (text, on) => { const l = el('label', '', opts, 'kv'); el('span', text, l); const box = el('input', '', l); box.type = 'checkbox'; box.defaultChecked = box.checked = on; return box; };
+const tgBox = option('Send to Telegram', true), exBox = option('Execute as real trade', true), testBox = option('Test trade (website only)', false);
+const note = el('input', '', opts); note.placeholder = 'Note (optional)'; note.maxLength = 300;
+testBox.onchange = () => { tgBox.disabled = exBox.disabled = testBox.checked; estimate(); };
+exBox.onchange = estimate; tpBox.hidden = false;
 // lock the whole ticket until the checklist passes
 const lock = document.createElement('fieldset'); lock.append(...root.childNodes); split.append(root);
 el('h3', '2. Trade entry', root); const lockMsg = el('div', '', root, 'lock'); root.append(lock); followUps2();
 btn(longBtn, 'Open Long', () => place('LONG'), 'long'); btn(shortBtn, 'Open Short', () => place('SHORT'), 'short');
-function place(side) {
-  const i = fx.info, symbol = coin.value.toUpperCase();
-  return send({action: 'order', symbol, side, type: types.value, price: limit.value, margin: cost.value, tp: tpsl.checked ? tp.value : '', sl: tpsl.checked ? sl.value : '', checklist: Object.fromEntries(new FormData(gate))},
-    `${side} ${symbol} at ${i.leverage}x, cost ${cost.value} USDT, ${i.marginType}` + (tpsl.checked && sl.value ? '' : '\nWARNING: no stop loss') + '\nPlace this order?');
+async function place(side) {
+  const symbol = coin.value.trim().toUpperCase(), test = testBox.checked, execute = exBox.checked && !test, tg = tgBox.checked && !test;
+  const tps = tpsl.checked ? tp.value.trim() : '', stop = tpsl.checked ? sl.value : '', record = !!(tps && stop);
+  if ((tg || !execute) && !record) throw new Error('Add take profit and stop loss to post this trade');
+  if (execute && !fx.info) throw new Error('Binance is not connected. Untick Execute to post only');
+  if (execute && !(+cost.value > 0)) throw new Error('Enter the amount');
+  const leverage = fx.info?.leverage || prompt('Leverage (1 to 150)'); if (!leverage) return;
+  const what = [execute ? `REAL order on Binance, amount ${cost.value} USDT, ${fx.info.marginType}` : 'No Binance order', tg ? 'Send to Telegram' : 'Not sent to Telegram', test ? 'Test trade' : ''];
+  if (execute && !stop) what.push('WARNING: no stop loss');
+  if (!confirm(`${side} ${symbol} at ${leverage}x\n${what.filter(Boolean).join('\n')}`)) return;
+  const checklist = Object.fromEntries(new FormData(gate));
+  lock.disabled = true;  // no double orders
+  try {
+    if (record) await api('/api/trades', 'POST', {symbol, side, type: types.value, entry: types.value === 'LIMIT' ? limit.value : '', tps, sl: stop, leverage, note: note.value,
+      send: tg || undefined, test: test || undefined, execute: execute || undefined, margin: cost.value, checklist});
+    else await api('/api/fx', 'POST', {action: 'order', symbol, side, type: types.value, price: limit.value, margin: cost.value, checklist});
+    gate.reset(); [tgBox, exBox, testBox].forEach(x => { x.checked = x.defaultChecked; x.disabled = false; }); note.value = '';
+    toast('Done'); await load(); await loadTicket().catch(() => {}); await loadAccount();
+  } finally { followUps2(); }
 }
 function estimate() {
   const i = fx.info; if (!i) return;
@@ -552,7 +573,7 @@ function estimate() {
     const liq = !q ? 0 : i.marginType === 'ISOLATED' ? p * (1 - d / i.leverage) / (1 - d * r) : (p * q - d * +i.available) / (q * (1 - d * r));
     box.replaceChildren(); kv(box, 'Est. liq. price', liq > 0 ? px(liq) : '--');
     kv(box, 'Max open', n(Math.min(+i.available, i.max_margin) * i.leverage) + ' USDT'); kv(box, 'Cost', n(m) + ' USDT');
-    const b = (d > 0 ? longBtn : shortBtn).firstChild; b.textContent = d > 0 ? 'Open Long' : 'Open Short'; el('small', `≈ ${n(m * i.leverage)} USDT`, b);
+    const b = (d > 0 ? longBtn : shortBtn).firstChild; b.textContent = (exBox.checked && !testBox.checked ? 'Open ' : 'Post ') + (d > 0 ? 'Long' : 'Short'); el('small', `≈ ${n(m * i.leverage)} USDT`, b);
   });
 }
 async function loadTicket() {
