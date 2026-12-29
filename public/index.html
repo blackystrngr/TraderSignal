@@ -720,7 +720,7 @@ async function openTpsl(p0, tab) {
       const est = (v - entry) * qty() * d; side.pnl.value = money(est);
       const wrong = tp ? (v - +p.markPrice) * d <= 0 : (+p.markPrice - v) * d <= 0;
       if (wrong) { side.say.append(text(tp ? 'Take profit must be beyond the mark price.' : 'Stop loss must be on the losing side of the mark price.', 'down')); side.bad = true; return; }
-      side.say.append(`When ${side.work.value === 'MARK' ? 'Mark' : 'Last'} Price reaches ${px(v)}, it will trigger ${tp ? 'Take Profit' : 'Stop'} ${limit ? 'Limit' : 'Market'} order to close ${tab === 'tpsl' ? 'part of the' : 'this'} position. Estimated PNL will be `, text((est >= 0 ? '+' : '') + n(est) + ' USDT', est >= 0 ? 'up' : 'down'), '.');
+      side.say.append(`When ${side.work.value === 'MARK' ? 'Mark' : 'Last'} Price reaches ${px(v)}, it will trigger ${tp ? 'Take Profit' : 'Stop'} ${limit ? 'Limit' : 'Market'} order to close ${tab === 'tpsl' && pct < 100 ? 'part of the' : 'this'} position. Estimated PNL will be `, text((est >= 0 ? '+' : '') + n(est) + ' USDT', est >= 0 ? 'up' : 'down'), '.');
     };
     side.price.oninput = refresh; side.work.onchange = side.lim ? (side.lim.onchange = refresh) : refresh;
     side.pnl.oninput = () => { const x = +side.pnl.value; if (!x && x !== 0) return; const usdt = side.unit.value === 'USDT' ? x : x / 100 * mg(); side.price.value = px(entry + d * usdt / qty()); refresh(); };
@@ -733,10 +733,11 @@ async function openTpsl(p0, tab) {
     const show = () => { say.replaceChildren(text(`${pct}% (≈${n(size * pct / 100)})`), ' USDT'); bar.style.background = `linear-gradient(90deg,#f0b90b ${pct}%,var(--f) ${pct}%)`; sides.tp.refresh(); sides.sl.refresh(); };
     bar.oninput = () => { pct = +bar.value; show(); }; show();
   }
+  el('small', tab === 'tpsl' ? 'At 100% this sets the whole position, and replaces its old level. Below 100% it adds a separate part.' : 'This sets the whole position and replaces its old level.', body);
   el('small', 'Prices are rounded to the coin tick. A TP or SL that would trigger right away is refused by Binance.', body);
   const row = el('div', '', body, 'seg');
   btn(row, 'Confirm', async () => {
-    const data = {action: 'tpsl', symbol: p.symbol, positionSide: p.positionSide, partial: tab === 'tpsl' || undefined, pct};
+    const data = {action: 'tpsl', symbol: p.symbol, positionSide: p.positionSide, partial: (tab === 'tpsl' && pct < 100) || undefined, pct};
     for (const k of ['tp', 'sl']) { const x = sides[k]; if (+x.price.value) { if (x.bad) throw new Error('Check the ' + (k === 'tp' ? 'take profit' : 'stop loss') + ' price'); data[k] = x.price.value; data[k + 'Working'] = x.work.value; if (x.lim?.checked) { if (!+x.limit.value) throw new Error('Enter the limit price'); data[k + 'Limit'] = x.limit.value; } } }
     if (!data.tp && !data.sl) throw new Error('Enter a take profit or a stop loss');
     await send(data); sheet.hidden = true;
