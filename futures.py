@@ -73,20 +73,22 @@ def exit_order(p, kind, **extra):
     return extra
 
 
-def levels_of(p, what):
-    """Whole-position TP or SL orders already set on this position."""
-    kind = "TAKE_PROFIT" if what == "tp" else "STOP"
-    return [o for o in c("GET", "/fapi/v1/openAlgoOrders", symbol=p["symbol"])
-            if str(o.get("orderType")).startswith(kind) and str(o.get("closePosition")).lower() == "true"
-            and o.get("positionSide", "BOTH") == p["positionSide"]]
-
-
 def trigger(p, what, value, limit, qty=None, mark=False):
-    """what is 'tp' or 'sl'. A limit price makes it a limit order. qty (a part of the position) or none (all of it)."""
+    """what is 'tp' or 'sl'. A limit price makes it a limit order. qty (a part of the position) or none (all of it).
+    Never leaves a duplicate: the whole-position level is replaced, and a level at the same price is not added twice."""
     kind = "TAKE_PROFIT" if what == "tp" else "STOP"
-    old = levels_of(p, what) if not qty else []
-    args = {"algoType": "CONDITIONAL", "triggerPrice": price_of(p["symbol"], value),
-            "workingType": "MARK_PRICE" if mark else "CONTRACT_PRICE"}
+    trig = price_of(p["symbol"], value)
+    mine = [o for o in c("GET", "/fapi/v1/openAlgoOrders", symbol=p["symbol"])
+            if str(o.get("orderType")).startswith(kind) and o.get("positionSide", "BOTH") == p["positionSide"]]
+    whole = lambda o: str(o.get("closePosition")).lower() == "true"
+    here = [o for o in mine if Decimal(o["triggerPrice"]) == Decimal(trig)]
+    if qty:
+        if any(whole(o) for o in here):
+            raise ValueError(f"The whole position already has this {'take profit' if what == 'tp' else 'stop loss'} at {trig}")
+        old = [o for o in here if Decimal(o.get("quantity") or 0) == Decimal(qty)]  # the same part again: replace it
+    else:
+        old = [o for o in mine if whole(o)] + [o for o in here if not whole(o)]  # a part at the same price is now redundant
+    args = {"algoType": "CONDITIONAL", "triggerPrice": trig, "workingType": "MARK_PRICE" if mark else "CONTRACT_PRICE"}
     if limit:
         args.update(price=price_of(p["symbol"], limit), timeInForce="GTC",
                     quantity=qty or f"{abs(Decimal(p['positionAmt'])):f}")
@@ -97,7 +99,7 @@ def trigger(p, what, value, limit, qty=None, mark=False):
         else:
             args["closePosition"] = "true"
     c("POST", "/fapi/v1/algoOrder", **exit_order(p, kind, **args))
-    for o in old:  # the new one is in place, so removing the old one can't leave the position bare
+    for o in old:  # the new one is in place, so removing the old ones can't leave the position bare
         c("DELETE", "/fapi/v1/algoOrder", algoId=int(o["algoId"]))
 
 
